@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MedSunPool - Gestión de Presupuestos de Piscinas</title>
+  <meta name="description" content="Sistema completo de gestión de presupuestos para instalación de piscinas" />
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+
+  <!-- Apple Touch Icons -->
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-180x180.png" />
+  <link rel="apple-touch-icon" sizes="152x152" href="/apple-touch-icon-152x152.png" />
+  <link rel="apple-touch-icon" sizes="144x144" href="/apple-touch-icon-144x144.png" />
+  <link rel="apple-touch-icon" sizes="120x120" href="/apple-touch-icon-120x120.png" />
+  <link rel="apple-touch-icon" sizes="114x114" href="/apple-touch-icon-114x114.png" />
+  <link rel="apple-touch-icon" sizes="76x76" href="/apple-touch-icon-76x76.png" />
+  <link rel="apple-touch-icon" sizes="72x72" href="/apple-touch-icon-72x72.png" />
+  <link rel="apple-touch-icon" sizes="60x60" href="/apple-touch-icon-60x60.png" />
+  <link rel="apple-touch-icon" sizes="57x57" href="/apple-touch-icon-57x57.png" />
+
+  <!-- Apple Splash Screens -->
+  <link rel="apple-touch-startup-image" href="/apple-splash-2048-2732.png"
+    media="(device-width: 1024px) and (device-height: 1366px) and (-webkit-device-pixel-ratio: 2)" />
+  <link rel="apple-touch-startup-image" href="/apple-splash-1668-2388.png"
+    media="(device-width: 834px) and (device-height: 1194px) and (-webkit-device-pixel-ratio: 2)" />
+  <link rel="apple-touch-startup-image" href="/apple-splash-1284-2778.png"
+    media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3)" />
+  <link rel="apple-touch-startup-image" href="/apple-splash-1170-2532.png"
+    media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3)" />
+
+  <!-- Android/Chrome -->
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#1B3A5F" />
+  <meta name="mobile-web-app-capable" content="yes" />
+
+  <!-- Apple Mobile Web App -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MedSunPool" />
+
+  <!-- Microsoft/Windows -->
+  <meta name="msapplication-TileColor" content="#1B3A5F" />
+  <meta name="msapplication-TileImage" content="/mstile-150x150.png" />
+  <meta name="msapplication-config" content="/browserconfig.xml" />
+
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    /* Logo en sidebar */
+    .sidebar .logo-container {
+      padding: 1.5rem;
+      text-align: center;
+      border-bottom: 1px solid rgba(94, 82, 64, 0.2);
+    }
+
+    .sidebar .logo {
+      max-width: 180px;
+      height: auto;
+      transition: opacity 0.3s ease;
+    }
+
+    .sidebar .logo:hover {
+      opacity: 0.8;
+    }
+
+    /* Logo en login */
+    .login-header .login-logo {
+      max-width: 220px;
+      height: auto;
+      margin-bottom: 2rem;
+      animation: fadeIn 0.5s ease-in;
+    }
+
+    @keyframes fadeIn {
+      from {
+        opacity: 0;
+        transform: translateY(-10px);
+      }
+
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    /* Logo en header (mobile) */
+    .header .logo {
+      max-width: 150px;
+      height: auto;
+    }
+
+    /* Responsive */
+    @media (max-width: 768px) {
+      .sidebar .logo {
+        max-width: 120px;
+      }
+
+      .login-logo {
+        max-width: 180px !important;
+      }
+    }
+
+    /* PDF Helper Class */
+    .pdf-logo {
+      max-width: 200px;
+    }
+  </style>
+
+
+</head>
+
+<body class="bg-bgLight text-gray-800 antialiased">
+  <div id="root"></div>
+  <script type="module" src="/src/index.tsx"></script>
+</body>
+
+</html>

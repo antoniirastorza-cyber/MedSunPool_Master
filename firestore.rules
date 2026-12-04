@@ -1,0 +1,1163 @@
+// PENDIENTE DE REVISIÓN Y DESPLIEGUE MANUAL - NO DESPLEGAR SIN AUDITORÍA PREVIA
+//
+// ===============================================================
+// MedSunPool (`medsunpool-app`) - Cloud Firestore Security Rules
+// ===============================================================
+//
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: usuarios
+// Document ID: {userId} (Firebase Auth UID)
+// Fields:
+//   - uid: string (optional, <= 128, immutable for non-admin, must match userId on self-create)
+//   - email: string | null (optional, <= 254, valid email format, immutable for non-admin)
+//   - nombreMostrado / displayName / nombre: string (optional, 1..150)
+//   - rol / role: string (enum: 'admin' | 'manager' | 'vendedor' | 'cliente';
+//                 self-create locked to 'cliente'; immutable for non-admin)
+//   - photoURL: string | null (optional, <= 2048, http(s) URL)
+//   - empresa / direccion / ciudad / provincia / pais: string | null (optional, <= 200)
+//   - telefono / codigoPostal: string | null (optional, <= 30)
+//   - vendedorAsignado / createdBy: string | null (optional, <= 128, immutable for non-admin)
+//   - activo: bool (optional, default true; immutable for non-admin; required true on self-create)
+//   - fechaRegistro: timestamp | string (optional, immutable for non-admin)
+//   - ultimoAcceso / updatedAt: timestamp | string (optional)
+//   - permisos: map (optional, keys: puedeLeer, puedeEscribir, puedeEditar, puedeEliminar [bool];
+//               forbidden on self-create; immutable for non-admin)
+//
+// Subcollection: usuarios/{userId}/notificaciones
+// Document ID: {notifId} (auto-ID)
+// Fields:
+//   - targetUserId: string (required, must equal parent {userId}, immutable)
+//   - tipo: string (required, enum of NotificationEventType, immutable)
+//   - titulo: string (required, 1..200, immutable)
+//   - mensaje: string (required, 1..2000, immutable)
+//   - leida: bool (required; must be false on create; toggleable by owner/admin)
+//   - link: string | null (optional, <= 500, relative '/' or http(s) URL, immutable)
+//   - metadata: map | null (optional, <= 20 keys, immutable)
+//   - createdAt: timestamp (required, must equal request.time on create, immutable)
+//
+// Collection: clientes
+// Document ID: {clienteId} (Firebase Auth UID or auto-ID)
+// Fields: Customer profile/PII fields (same validation pattern as usuarios;
+//         only admin may assign privileged roles or permisos).
+//
+// Collection: presupuestos
+// Document ID: {presupuestoId} (auto-ID)
+// Fields: Pool quote dimensions, costs, customer contact info, lines, history,
+//         descuentoSolicitado, descuentoAprobado (manager/admin only),
+//         estado, usuarioId (creator UID), clienteId, fecha, updatedAt.
+//
+// Collection: analisis_terreno
+// Document ID: {analisisId} (auto-ID)
+// Fields: direccion, ubicacion {lat, lng}, imagenes, videos, tipoSuelo,
+//         pendientes, drenaje, advertencias, areaUtil, barreras, recomendacionIA,
+//         sugerenciaCostesExtra, visibleEnPresupuesto, fecha, usuarioId, clienteId.
+//
+// Collection: multimedia_proyectos
+// Document ID: {mediaId} (auto-ID)
+// Fields: presupuestoId (required), imagenes (required list <= 100),
+//         videos (required list <= 50), createdAt, updatedAt.
+//
+// Collections: auditorias, auditLogs (APPEND-ONLY / IMMUTABLE)
+// Document ID: {auditId} / {logId} (auto-ID)
+// Fields: userId (must equal request.auth.uid), userEmail, accion/action,
+//         entidad/entity, entidadId/entityId, detalles/details, fecha/timestamp, ip.
+//
+// Collection: notificaciones (root collection)
+// Document ID: {notifId} (auto-ID)
+// Fields: targetUserId / userId, tipo, titulo, mensaje, leida, link, metadata, createdAt.
+//
+// Collections (Authenticated-read / Admin-write):
+//   configuracion_general, configuraciongeneral, garantias, metodos_pago,
+//   configuracion_notificaciones, notificaciones_config, base_conocimiento
+//
+// Collections (Public-read / Admin-write catalog & technical reference):
+//   piscinas_estandar, piscinasestandar, productos, categorias_productos,
+//   categoriasproductos, catalogos, recubrimientos, recubrimientos_categorias,
+//   recubrimientos_materiales, recubrimientos_precios, coronaciones,
+//   coronaciones_categorias, coronaciones_materiales, coronaciones_precios,
+//   impermeabilizaciones, impermeabilizaciones_tipos, grupos_filtracion,
+//   componentes_filtracion, equipamiento_basico, equipamiento_extra,
+//   cubiertas, escaleras, config_escaleras, playas, jacuzzis, precios_base_vaso,
+//   climatizacion, climatizacion_sistemas, climatizacion_componentes_auxiliares,
+//   configuracion_climatizacion, iluminacion, iluminacion_sistemas,
+//   iluminacion_componentes_auxiliares, configuracion_iluminacion,
+//   sistemas_limpieza, limpieza_sistemas_tradicionales, robots_limpiadores,
+//   limpieza_componentes_auxiliares, configuracion_limpieza, tratamiento_agua,
+//   accesorios, otros_accesorios, otros, galeria_instalaciones, manuales
+//
+// ===============================================================
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions (Auth, Ownership & Generic Validation)
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() &&
+        'uid' in resource.data &&
+        request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        ('uid' in resource.data && request.resource.data.uid == resource.data.uid);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validStringLength(field, minLen, maxLen) {
+      return field in request.resource.data &&
+        request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 2048 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidAppLink(link) {
+      return link is string &&
+        link.size() <= 500 &&
+        (link == '' ||
+         link.matches("^/.*") ||
+         link.matches("^https://.*") ||
+         link.matches("^http://.*"));
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+         data[field].size() >= minLen &&
+         data[field].size() <= maxLen);
+    }
+
+    function isValidNullableString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string &&
+         data[field].size() >= minLen &&
+         data[field].size() <= maxLen);
+    }
+
+    function isValidNullableUrl(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] == '' ||
+        isValidUrl(data[field]);
+    }
+
+    function isValidNullableEmail(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] == '' ||
+        isValidEmail(data[field]);
+    }
+
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is number &&
+         data[field] >= minVal &&
+         data[field] <= maxVal);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidTimestampOrDateString(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is timestamp ||
+        (data[field] is string && data[field].size() <= 64);
+    }
+
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    function isRecent(time) {
+      return time is timestamp &&
+        time > request.time - duration.value(5, 'm') &&
+        time <= request.time;
+    }
+
+    // ===============================================================
+    // RBAC Helper Functions (Custom Claims + Active Firestore Profile)
+    // ===============================================================
+
+    function getAuthUserData() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
+    }
+
+    function isAuthUserActive(userData) {
+      return !('activo' in userData) || userData.activo == true;
+    }
+
+    // `rol` takes precedence over legacy `role` (matches AuthContext.tsx)
+    function getDocRole(userData) {
+      return ('rol' in userData && userData.rol is string)
+        ? userData.rol
+        : (('role' in userData && userData.role is string) ? userData.role : '');
+    }
+
+    function hasClaimRole(allowedRoles) {
+      return ('role' in request.auth.token && request.auth.token.role in allowedRoles) ||
+        ('rol' in request.auth.token && request.auth.token.rol in allowedRoles);
+    }
+
+    function hasDocRole(allowedRoles) {
+      return exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)) &&
+        isAuthUserActive(getAuthUserData()) &&
+        getDocRole(getAuthUserData()) in allowedRoles;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
+        hasClaimRole(['admin']) ||
+        hasDocRole(['admin'])
+      );
+    }
+
+    function isManagerOrAdmin() {
+      return isAdmin() || (
+        isAuthenticated() && (
+          hasClaimRole(['manager']) ||
+          hasDocRole(['manager'])
+        )
+      );
+    }
+
+    function isStaff() {
+      return isManagerOrAdmin() || (
+        isAuthenticated() && (
+          hasClaimRole(['vendedor']) ||
+          hasDocRole(['vendedor'])
+        )
+      );
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidPermisos(permisos) {
+      return permisos == null || (
+        isValidMap(permisos, ['puedeLeer', 'puedeEscribir', 'puedeEditar', 'puedeEliminar']) &&
+        isValidOptionalBool(permisos, 'puedeLeer') &&
+        isValidOptionalBool(permisos, 'puedeEscribir') &&
+        isValidOptionalBool(permisos, 'puedeEditar') &&
+        isValidOptionalBool(permisos, 'puedeEliminar')
+      );
+    }
+
+    function isValidUserProfile(data) {
+      let validRoles = ['admin', 'manager', 'vendedor', 'cliente'];
+      return data is map &&
+        hasOnlyAllowedFields([
+          'uid', 'email', 'nombreMostrado', 'displayName', 'nombre',
+          'rol', 'role', 'photoURL', 'empresa', 'telefono',
+          'vendedorAsignado', 'activo', 'fechaRegistro', 'ultimoAcceso',
+          'createdBy', 'updatedAt', 'direccion', 'ciudad', 'codigoPostal',
+          'provincia', 'pais', 'permisos'
+        ]) &&
+        isValidNullableString(data, 'uid', 1, 128) &&
+        isValidNullableEmail(data, 'email') &&
+        isValidNullableString(data, 'nombreMostrado', 0, 150) &&
+        isValidNullableString(data, 'displayName', 0, 150) &&
+        isValidNullableString(data, 'nombre', 0, 150) &&
+        (!('rol' in data) || data.rol in validRoles) &&
+        (!('role' in data) || data.role in validRoles) &&
+        isValidNullableUrl(data, 'photoURL') &&
+        isValidNullableString(data, 'empresa', 0, 200) &&
+        isValidNullableString(data, 'telefono', 0, 30) &&
+        isValidNullableString(data, 'vendedorAsignado', 0, 128) &&
+        isValidOptionalBool(data, 'activo') &&
+        isValidTimestampOrDateString(data, 'fechaRegistro') &&
+        isValidTimestampOrDateString(data, 'ultimoAcceso') &&
+        isValidNullableString(data, 'createdBy', 0, 128) &&
+        isValidTimestampOrDateString(data, 'updatedAt') &&
+        isValidNullableString(data, 'direccion', 0, 250) &&
+        isValidNullableString(data, 'ciudad', 0, 120) &&
+        isValidNullableString(data, 'codigoPostal', 0, 20) &&
+        isValidNullableString(data, 'provincia', 0, 120) &&
+        isValidNullableString(data, 'pais', 0, 120) &&
+        (!('permisos' in data) || isValidPermisos(data.permisos));
+    }
+
+    // Strict non-admin self-create guard (matches AuthContext.tsx fallback profile creation)
+    function isSelfUserCreateSafe(userId) {
+      let data = request.resource.data;
+      return isOwner(userId) &&
+        uidUnchanged() &&
+        (!('email' in data) ||
+         data.email == null ||
+         data.email == '' ||
+         !('email' in request.auth.token) ||
+         data.email.lower() == request.auth.token.email.lower()) &&
+        (('rol' in data) || ('role' in data)) &&
+        (!('rol' in data) || data.rol == 'cliente') &&
+        (!('role' in data) || data.role == 'cliente') &&
+        !('permisos' in data) &&
+        !('createdBy' in data) &&
+        !('vendedorAsignado' in data) &&
+        (!('activo' in data) || data.activo == true) &&
+        (!('fechaRegistro' in data) || data.fechaRegistro == request.time);
+    }
+
+    function isValidNotificationType(tipo) {
+      return tipo in [
+        'presupuesto_creado',
+        'presupuesto_aceptado',
+        'presupuesto_rechazado',
+        'presupuesto_modificado',
+        'usuario_nuevo',
+        'error_sistema',
+        'pago_recibido',
+        'pago_pendiente'
+      ];
+    }
+
+    function isValidUserNotification(data, userId) {
+      return data is map &&
+        hasOnlyAllowedFields([
+          'targetUserId', 'tipo', 'titulo', 'mensaje',
+          'leida', 'link', 'metadata', 'createdAt'
+        ]) &&
+        hasRequiredFields(['targetUserId', 'tipo', 'titulo', 'mensaje', 'leida', 'createdAt']) &&
+        data.targetUserId == userId &&
+        isValidNotificationType(data.tipo) &&
+        data.titulo is string && data.titulo.size() > 0 && data.titulo.size() <= 200 &&
+        data.mensaje is string && data.mensaje.size() > 0 && data.mensaje.size() <= 2000 &&
+        data.leida is bool &&
+        (!('link' in data) || data.link == null || isValidAppLink(data.link)) &&
+        (!('metadata' in data) || data.metadata == null ||
+          (data.metadata is map && data.metadata.keys().size() <= 20)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRootNotification(data) {
+      return data is map &&
+        hasOnlyAllowedFields([
+          'targetUserId', 'userId', 'tipo', 'titulo', 'mensaje',
+          'leida', 'link', 'metadata', 'createdAt'
+        ]) &&
+        hasRequiredFields(['tipo', 'titulo', 'mensaje', 'leida', 'createdAt']) &&
+        (('targetUserId' in data && data.targetUserId is string && data.targetUserId.size() > 0 && data.targetUserId.size() <= 128) ||
+         ('userId' in data && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128)) &&
+        isValidNotificationType(data.tipo) &&
+        data.titulo is string && data.titulo.size() > 0 && data.titulo.size() <= 200 &&
+        data.mensaje is string && data.mensaje.size() > 0 && data.mensaje.size() <= 2000 &&
+        data.leida is bool &&
+        (!('link' in data) || data.link == null || isValidAppLink(data.link)) &&
+        (!('metadata' in data) || data.metadata == null ||
+          (data.metadata is map && data.metadata.keys().size() <= 20)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCliente(data) {
+      let validRoles = ['admin', 'manager', 'vendedor', 'cliente'];
+      return data is map &&
+        hasOnlyAllowedFields([
+          'uid', 'email', 'nombreMostrado', 'displayName', 'nombre', 'apellidos',
+          'rol', 'role', 'photoURL', 'empresa', 'telefono', 'vendedorAsignado',
+          'activo', 'fechaRegistro', 'ultimoAcceso', 'createdBy', 'updatedAt',
+          'direccion', 'ciudad', 'codigoPostal', 'provincia', 'pais',
+          'notas', 'nif', 'cif', 'permisos'
+        ]) &&
+        isValidNullableString(data, 'uid', 1, 128) &&
+        isValidNullableEmail(data, 'email') &&
+        isValidNullableString(data, 'nombreMostrado', 0, 150) &&
+        isValidNullableString(data, 'displayName', 0, 150) &&
+        isValidNullableString(data, 'nombre', 0, 150) &&
+        isValidNullableString(data, 'apellidos', 0, 150) &&
+        (!('rol' in data) || data.rol in validRoles) &&
+        (!('role' in data) || data.role in validRoles) &&
+        isValidNullableUrl(data, 'photoURL') &&
+        isValidNullableString(data, 'empresa', 0, 200) &&
+        isValidNullableString(data, 'telefono', 0, 30) &&
+        isValidNullableString(data, 'vendedorAsignado', 0, 128) &&
+        isValidOptionalBool(data, 'activo') &&
+        isValidTimestampOrDateString(data, 'fechaRegistro') &&
+        isValidTimestampOrDateString(data, 'ultimoAcceso') &&
+        isValidNullableString(data, 'createdBy', 0, 128) &&
+        isValidTimestampOrDateString(data, 'updatedAt') &&
+        isValidNullableString(data, 'direccion', 0, 250) &&
+        isValidNullableString(data, 'ciudad', 0, 120) &&
+        isValidNullableString(data, 'codigoPostal', 0, 20) &&
+        isValidNullableString(data, 'provincia', 0, 120) &&
+        isValidNullableString(data, 'pais', 0, 120) &&
+        isValidNullableString(data, 'notas', 0, 5000) &&
+        isValidNullableString(data, 'nif', 0, 30) &&
+        isValidNullableString(data, 'cif', 0, 30) &&
+        (!('permisos' in data) || isValidPermisos(data.permisos));
+    }
+
+    function isSelfClientCreateSafe(clienteId) {
+      let data = request.resource.data;
+      return isOwner(clienteId) &&
+        uidUnchanged() &&
+        (!('rol' in data) || data.rol == 'cliente') &&
+        (!('role' in data) || data.role == 'cliente') &&
+        !('permisos' in data) &&
+        !('createdBy' in data) &&
+        !('vendedorAsignado' in data) &&
+        (!('activo' in data) || data.activo == true);
+    }
+
+    function isQuoteParticipant(data) {
+      return isAuthenticated() && (
+        ('usuarioId' in data && data.usuarioId == request.auth.uid) ||
+        ('clienteId' in data && data.clienteId == request.auth.uid) ||
+        ('clienteEmail' in data &&
+         data.clienteEmail is string &&
+         'email' in request.auth.token &&
+         request.auth.token.email is string &&
+         data.clienteEmail.lower() == request.auth.token.email.lower())
+      );
+    }
+
+    function isValidPresupuesto(data) {
+      return data is map &&
+        data.keys().size() > 0 &&
+        data.keys().size() <= 80 &&
+        isValidNullableString(data, 'usuarioId', 1, 128) &&
+        isValidNullableString(data, 'clienteId', 1, 128) &&
+        isValidNullableString(data, 'clienteNombre', 0, 200) &&
+        isValidNullableEmail(data, 'clienteEmail') &&
+        isValidNullableString(data, 'clienteTelefono', 0, 30) &&
+        isValidNullableString(data, 'estado', 1, 50) &&
+        isValidNullableString(data, 'comentarios', 0, 5000) &&
+        isValidNullableString(data, 'razonRechazo', 0, 1000) &&
+        isValidOptionalNumber(data, 'largo', 0, 1000) &&
+        isValidOptionalNumber(data, 'ancho', 0, 1000) &&
+        isValidOptionalNumber(data, 'profundidadMin', 0, 100) &&
+        isValidOptionalNumber(data, 'profundidadMax', 0, 100) &&
+        isValidOptionalNumber(data, 'superficie', 0, 100000) &&
+        isValidOptionalNumber(data, 'volumen', 0, 500000) &&
+        isValidOptionalNumber(data, 'perimetro', 0, 10000) &&
+        (!('costes' in data) || data.costes == null ||
+          (data.costes is map &&
+           data.costes.keys().size() <= 30 &&
+           isValidOptionalNumber(data.costes, 'total', 0, 100000000) &&
+           isValidOptionalNumber(data.costes, 'totalNeto', 0, 100000000) &&
+           isValidOptionalNumber(data.costes, 'iva', 0, 100000000))) &&
+        isValidOptionalList(data, 'extrasIds', 100) &&
+        isValidOptionalList(data, 'manualesIncluidosIds', 50) &&
+        isValidOptionalList(data, 'catalogosIncluidosIds', 50) &&
+        isValidOptionalList(data, 'lineasDetalle', 200) &&
+        isValidOptionalList(data, 'historial', 200) &&
+        isValidOptionalList(data, 'historialDescuentos', 100) &&
+        isValidOptionalList(data, 'regalos', 50) &&
+        isValidTimestampOrDateString(data, 'fecha') &&
+        isValidTimestampOrDateString(data, 'updatedAt') &&
+        isValidTimestampOrDateString(data, 'fechaAceptacion') &&
+        isValidTimestampOrDateString(data, 'fechaRechazo');
+    }
+
+    function isValidUbicacion(ubicacion) {
+      return ubicacion == null || (
+        isValidMap(ubicacion, ['lat', 'lng']) &&
+        isValidOptionalNumber(ubicacion, 'lat', -90, 90) &&
+        isValidOptionalNumber(ubicacion, 'lng', -180, 180)
+      );
+    }
+
+    function isValidAnalisisTerreno(data) {
+      return data is map &&
+        hasOnlyAllowedFields([
+          'clienteId', 'direccion', 'ubicacion', 'imagenes', 'videos',
+          'tipoSuelo', 'pendientes', 'drenaje', 'advertencias', 'areaUtil',
+          'barreras', 'recomendacionIA', 'sugerenciaCostesExtra',
+          'visibleEnPresupuesto', 'fecha', 'usuarioId', 'updatedAt'
+        ]) &&
+        isValidNullableString(data, 'usuarioId', 1, 128) &&
+        isValidNullableString(data, 'clienteId', 0, 128) &&
+        isValidNullableString(data, 'direccion', 0, 500) &&
+        (!('ubicacion' in data) || isValidUbicacion(data.ubicacion)) &&
+        isValidOptionalList(data, 'imagenes', 50) &&
+        isValidOptionalList(data, 'videos', 20) &&
+        isValidNullableString(data, 'tipoSuelo', 0, 100) &&
+        isValidOptionalNumber(data, 'pendientes', 0, 90) &&
+        isValidNullableString(data, 'drenaje', 0, 100) &&
+        isValidOptionalList(data, 'advertencias', 50) &&
+        isValidOptionalNumber(data, 'areaUtil', 0, 1000000) &&
+        isValidOptionalList(data, 'barreras', 50) &&
+        isValidNullableString(data, 'recomendacionIA', 0, 10000) &&
+        isValidOptionalList(data, 'sugerenciaCostesExtra', 50) &&
+        isValidOptionalBool(data, 'visibleEnPresupuesto') &&
+        isValidTimestampOrDateString(data, 'fecha') &&
+        isValidTimestampOrDateString(data, 'updatedAt');
+    }
+
+    function isValidProyectoMultimedia(data) {
+      return data is map &&
+        hasOnlyAllowedFields(['presupuestoId', 'imagenes', 'videos', 'createdAt', 'updatedAt']) &&
+        hasRequiredFields(['presupuestoId', 'imagenes', 'videos']) &&
+        data.presupuestoId is string &&
+        data.presupuestoId.size() > 0 &&
+        data.presupuestoId.size() <= 128 &&
+        data.imagenes is list && data.imagenes.size() <= 100 &&
+        data.videos is list && data.videos.size() <= 50 &&
+        isValidTimestampOrDateString(data, 'createdAt') &&
+        isValidTimestampOrDateString(data, 'updatedAt');
+    }
+
+    function isValidAuditDetails(val) {
+      return val == null ||
+        (val is map && val.keys().size() <= 50) ||
+        (val is string && val.size() <= 5000) ||
+        (val is list && val.size() <= 50);
+    }
+
+    function isValidAuditLog(data) {
+      return data is map &&
+        hasOnlyAllowedFields([
+          'userId', 'userEmail', 'accion', 'entidad',
+          'entidadId', 'detalles', 'fecha', 'ip'
+        ]) &&
+        hasRequiredFields(['userId', 'accion', 'entidad', 'fecha']) &&
+        data.userId == request.auth.uid &&
+        isValidNullableString(data, 'userEmail', 0, 254) &&
+        data.accion is string && data.accion.size() > 0 && data.accion.size() <= 200 &&
+        data.entidad is string && data.entidad.size() > 0 && data.entidad.size() <= 120 &&
+        isValidNullableString(data, 'entidadId', 0, 128) &&
+        (!('detalles' in data) || isValidAuditDetails(data.detalles)) &&
+        data.fecha == request.time &&
+        isValidNullableString(data, 'ip', 0, 64);
+    }
+
+    function isValidFlexibleAuditLog(data) {
+      return data is map &&
+        data.keys().size() >= 3 &&
+        data.keys().size() <= 20 &&
+        (('userId' in data && data.userId == request.auth.uid) ||
+         ('uid' in data && data.uid == request.auth.uid)) &&
+        isValidNullableString(data, 'userEmail', 0, 254) &&
+        isValidNullableString(data, 'email', 0, 254) &&
+        isValidNullableString(data, 'accion', 1, 200) &&
+        isValidNullableString(data, 'action', 1, 200) &&
+        isValidNullableString(data, 'entidad', 1, 120) &&
+        isValidNullableString(data, 'entity', 1, 120) &&
+        isValidNullableString(data, 'entidadId', 0, 128) &&
+        isValidNullableString(data, 'entityId', 0, 128) &&
+        (!('detalles' in data) || isValidAuditDetails(data.detalles)) &&
+        (!('details' in data) || isValidAuditDetails(data.details)) &&
+        (('fecha' in data && data.fecha == request.time) ||
+         ('timestamp' in data && data.timestamp == request.time) ||
+         ('createdAt' in data && data.createdAt == request.time));
+    }
+
+    function isValidCatalogDocument(data) {
+      return data is map &&
+        data.keys().size() > 0 &&
+        data.keys().size() <= 100 &&
+        isValidNullableString(data, 'nombre', 0, 200) &&
+        isValidNullableString(data, 'name', 0, 200) &&
+        isValidNullableString(data, 'titulo', 0, 200) &&
+        isValidNullableString(data, 'descripcion', 0, 10000) &&
+        isValidNullableString(data, 'description', 0, 10000) &&
+        isValidOptionalNumber(data, 'precio', 0, 100000000) &&
+        isValidOptionalNumber(data, 'precio_base', 0, 100000000) &&
+        isValidOptionalNumber(data, 'precio_m2', 0, 100000000) &&
+        isValidOptionalBool(data, 'visible') &&
+        isValidOptionalBool(data, 'activo') &&
+        isValidOptionalBool(data, 'active');
+    }
+
+    function isValidConfigDocument(data) {
+      return data is map &&
+        data.keys().size() > 0 &&
+        data.keys().size() <= 100 &&
+        isValidNullableString(data, 'nombre', 0, 200) &&
+        isValidNullableString(data, 'titulo', 0, 300) &&
+        isValidNullableString(data, 'descripcion', 0, 20000) &&
+        isValidNullableString(data, 'contenido', 0, 100000) &&
+        isValidOptionalBool(data, 'activo') &&
+        isValidOptionalList(data, 'eventos', 100) &&
+        isValidOptionalList(data, 'canales', 20) &&
+        isValidTimestampOrDateString(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // 1. USUARIOS Y NOTIFICACIONES
+    // ===============================================================
+
+    match /usuarios/{userId} {
+      // Owner reads own profile; staff reads profiles for sales rep lookup & notifyEvent.
+      // Clients CANNOT read other users' profiles (PII protection).
+      // Recommended future hardening: move notifyEvent() to Cloud Functions and tighten read to isOwner(userId) || isAdmin().
+      allow read: if isOwner(userId) || isStaff();
+
+      // Admins can create any valid user profile; non-admins can ONLY self-register as 'cliente'.
+      allow create: if isValidUserProfile(request.resource.data) && (
+        isAdmin() || isSelfUserCreateSafe(userId)
+      );
+
+      // Admins can update any valid user profile; owners can update only non-privileged fields.
+      allow update: if isValidUserProfile(request.resource.data) && (
+        isAdmin() || (
+          isOwner(userId) &&
+          areImmutableFieldsUnchanged([
+            'rol', 'role', 'permisos', 'activo', 'uid',
+            'email', 'createdBy', 'fechaRegistro', 'vendedorAsignado'
+          ])
+        )
+      );
+
+      allow delete: if isAdmin();
+
+      // Subcollection: /usuarios/{userId}/notificaciones/{notifId}
+      match /notificaciones/{notifId} {
+        allow read: if isOwner(userId) || isAdmin();
+
+        // Supports client-side notifyEvent() while preventing orphaned subcollections,
+        // timestamp spoofing, oversized payloads, and XSS link injection.
+        allow create: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/usuarios/$(userId)) &&
+          isValidUserNotification(request.resource.data, userId) &&
+          request.resource.data.leida == false &&
+          request.resource.data.createdAt == request.time;
+
+        // Owner/Admin can toggle `leida`; all notification content/metadata is immutable.
+        allow update: if (isOwner(userId) || isAdmin()) &&
+          isValidUserNotification(request.resource.data, userId) &&
+          areImmutableFieldsUnchanged([
+            'targetUserId', 'tipo', 'titulo', 'mensaje',
+            'link', 'metadata', 'createdAt'
+          ]);
+
+        allow delete: if isOwner(userId) || isAdmin();
+      }
+    }
+
+    // ===============================================================
+    // 2. CONFIGURACIÓN, GARANTÍAS, PAGOS Y BASE DE CONOCIMIENTO
+    //    (Authenticated-read / Admin-write)
+    // ===============================================================
+
+    match /configuracion_general/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidConfigDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /configuraciongeneral/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidConfigDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /garantias/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidConfigDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /metodos_pago/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidConfigDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /configuracion_notificaciones/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidConfigDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /notificaciones_config/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidConfigDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /base_conocimiento/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidConfigDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // 3. OPERACIONES DE NEGOCIO Y AUDITORÍA
+    // ===============================================================
+
+    match /presupuestos/{presupuestoId} {
+      allow read: if isStaff() || isQuoteParticipant(resource.data);
+
+      allow create: if isAuthenticated() &&
+        isValidPresupuesto(request.resource.data) &&
+        (isStaff() || (
+          'usuarioId' in request.resource.data &&
+          request.resource.data.usuarioId == request.auth.uid
+        )) &&
+        (isManagerOrAdmin() || !('descuentoAprobado' in request.resource.data));
+
+      allow update: if isValidPresupuesto(request.resource.data) &&
+        (!('fecha' in resource.data) || areImmutableFieldsUnchanged(['fecha'])) &&
+        (isAdmin() || areImmutableFieldsUnchanged(['usuarioId'])) &&
+        (isManagerOrAdmin() || areImmutableFieldsUnchanged(['descuentoAprobado'])) &&
+        (
+          isStaff() ||
+          (
+            isQuoteParticipant(resource.data) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'estado', 'fechaAceptacion', 'fechaRechazo', 'razonRechazo', 'updatedAt'
+            ]) &&
+            request.resource.data.estado in ['Aceptado', 'Rechazado']
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    match /clientes/{clienteId} {
+      allow read: if isOwner(clienteId) || isStaff();
+
+      allow create: if isValidCliente(request.resource.data) && (
+        isAdmin() ||
+        (isStaff() &&
+          (!('rol' in request.resource.data) || request.resource.data.rol == 'cliente') &&
+          (!('role' in request.resource.data) || request.resource.data.role == 'cliente') &&
+          !('permisos' in request.resource.data)) ||
+        isSelfClientCreateSafe(clienteId)
+      );
+
+      allow update: if isValidCliente(request.resource.data) && (
+        isAdmin() ||
+        (isStaff() &&
+          (!('rol' in request.resource.data) || request.resource.data.rol == 'cliente') &&
+          (!('role' in request.resource.data) || request.resource.data.role == 'cliente') &&
+          areImmutableFieldsUnchanged(['permisos', 'fechaRegistro'])) ||
+        (isOwner(clienteId) &&
+          areImmutableFieldsUnchanged([
+            'rol', 'role', 'permisos', 'activo', 'uid',
+            'email', 'vendedorAsignado', 'createdBy', 'fechaRegistro'
+          ]))
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    match /analisis_terreno/{analisisId} {
+      allow read: if isStaff() || (
+        isAuthenticated() && (
+          ('usuarioId' in resource.data && resource.data.usuarioId == request.auth.uid) ||
+          ('clienteId' in resource.data && resource.data.clienteId == request.auth.uid)
+        )
+      );
+
+      allow create: if isAuthenticated() &&
+        isValidAnalisisTerreno(request.resource.data) &&
+        (isStaff() || (
+          'usuarioId' in request.resource.data &&
+          request.resource.data.usuarioId == request.auth.uid
+        ));
+
+      allow update: if isValidAnalisisTerreno(request.resource.data) &&
+        (isAdmin() || areImmutableFieldsUnchanged(['usuarioId'])) &&
+        (isStaff() || (
+          isAuthenticated() &&
+          'usuarioId' in resource.data &&
+          resource.data.usuarioId == request.auth.uid
+        ));
+
+      allow delete: if isAdmin();
+    }
+
+    match /multimedia_proyectos/{mediaId} {
+      allow read: if isAuthenticated();
+      allow create: if isStaff() && isValidProyectoMultimedia(request.resource.data);
+      allow update: if isStaff() &&
+        isValidProyectoMultimedia(request.resource.data) &&
+        areImmutableFieldsUnchanged(['presupuestoId', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    // Immutable / Append-Only Audit Logs
+    match /auditorias/{auditId} {
+      allow read: if isStaff();
+      allow create: if isAuthenticated() && isValidAuditLog(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow read: if isStaff();
+      allow create: if isAuthenticated() && isValidFlexibleAuditLog(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // Root notificaciones collection (currently unused; scoped for safety)
+    match /notificaciones/{notifId} {
+      allow read: if isAdmin() || (
+        isAuthenticated() && (
+          ('targetUserId' in resource.data && resource.data.targetUserId == request.auth.uid) ||
+          ('userId' in resource.data && resource.data.userId == request.auth.uid)
+        )
+      );
+
+      allow create: if isAuthenticated() &&
+        isValidRootNotification(request.resource.data) &&
+        request.resource.data.leida == false &&
+        request.resource.data.createdAt == request.time;
+
+      allow update: if (
+        isAdmin() || (
+          isAuthenticated() && (
+            ('targetUserId' in resource.data && resource.data.targetUserId == request.auth.uid) ||
+            ('userId' in resource.data && resource.data.userId == request.auth.uid)
+          )
+        )
+      ) &&
+        isValidRootNotification(request.resource.data) &&
+        areImmutableFieldsUnchanged([
+          'targetUserId', 'userId', 'tipo', 'titulo',
+          'mensaje', 'link', 'metadata', 'createdAt'
+        ]);
+
+      allow delete: if isAdmin() || (
+        isAuthenticated() && (
+          ('targetUserId' in resource.data && resource.data.targetUserId == request.auth.uid) ||
+          ('userId' in resource.data && resource.data.userId == request.auth.uid)
+        )
+      );
+    }
+
+    // ===============================================================
+    // 4. CATÁLOGO Y REFERENCIAS TÉCNICAS (Public-read / Admin-write)
+    // ===============================================================
+
+    // Piscinas y Catálogos Generales
+    match /piscinas_estandar/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /piscinasestandar/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /productos/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /categorias_productos/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /categoriasproductos/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /catalogos/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Recubrimientos
+    match /recubrimientos/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /recubrimientos_categorias/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /recubrimientos_materiales/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /recubrimientos_precios/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Coronaciones
+    match /coronaciones/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /coronaciones_categorias/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /coronaciones_materiales/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /coronaciones_precios/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Impermeabilizaciones
+    match /impermeabilizaciones/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /impermeabilizaciones_tipos/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Filtración y Equipamiento
+    match /grupos_filtracion/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /componentes_filtracion/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /equipamiento_basico/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /equipamiento_extra/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Estructura, Cubiertas, Escaleras, Playas, Jacuzzis y Vaso
+    match /cubiertas/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /escaleras/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /config_escaleras/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /playas/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /jacuzzis/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /precios_base_vaso/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Climatización
+    match /climatizacion/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /climatizacion_sistemas/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /climatizacion_componentes_auxiliares/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /configuracion_climatizacion/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Iluminación
+    match /iluminacion/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /iluminacion_sistemas/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /iluminacion_componentes_auxiliares/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /configuracion_iluminacion/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Limpieza y Robots
+    match /sistemas_limpieza/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /limpieza_sistemas_tradicionales/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /robots_limpiadores/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /limpieza_componentes_auxiliares/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /configuracion_limpieza/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Tratamiento de Agua, Accesorios, Galería y Manuales
+    match /tratamiento_agua/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /accesorios/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /otros_accesorios/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /otros/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /galeria_instalaciones/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /manuales/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCatalogDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // 5. DEFAULT DENY FALLBACK
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

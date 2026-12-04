@@ -1,0 +1,47 @@
+# Dependencies
+node_modules/
+functions/node_modules/
+
+# Build outputs
+dist/
+dist-ssr/
+functions/lib/
+
+# Environment & Secrets
+.env
+.env.local
+*.env
+*.env.*
+!.env.example
+*serviceAccount*
+*service-account*
+*firebase*.json
+!firebase.json
+
+# Firebase & Tooling caches
+.firebase/
+.eslintcache
+coverage/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
