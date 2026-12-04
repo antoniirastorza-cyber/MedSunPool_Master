@@ -8,6 +8,8 @@ import BifurcacionSelector from '../../features/presupuestos/components/Bifurcac
 import CalculosResumen from '../../features/presupuestos/components/CalculosResumen';
 import CargadorFotoTerreno from '../../features/presupuestos/components/CargadorFotoTerreno';
 import CarritoComponentes from '../../features/presupuestos/components/CarritoComponentes';
+import GeneradorIA from '../../features/presupuestos/components/GeneradorIA';
+import RevisionPresupuesto from '../../features/presupuestos/components/RevisionPresupuesto';
 import SelectorCoronaciones from '../../features/presupuestos/components/SelectorCoronaciones';
 import SelectorCubierta from '../../features/presupuestos/components/SelectorCubierta';
 import SelectorEscaleras from '../../features/presupuestos/components/SelectorEscaleras';
@@ -16,27 +18,53 @@ import SelectorJacuzzis from '../../features/presupuestos/components/SelectorJac
 import SelectorPiscina from '../../features/presupuestos/components/SelectorPiscina';
 import SelectorPlayas from '../../features/presupuestos/components/SelectorPlayas';
 import SelectorRecubrimientos from '../../features/presupuestos/components/SelectorRecubrimientos';
-// FASE 6
-import GeneradorIA from '../../features/presupuestos/components/GeneradorIA';
-import RevisionPresupuesto from '../../features/presupuestos/components/RevisionPresupuesto';
+
+const STEP_LABELS: Record<number, string> = {
+  1: 'Tipo de Presupuesto',
+  2: 'Diseño y Medidas',
+  3: 'Escaleras',
+  4: 'Cubierta',
+  5: 'Filtración',
+  6: 'Resumen Técnico',
+  7: 'Recubrimiento',
+  8: 'Coronación',
+  9: 'Zonas de Playa',
+  10: 'Wellness & Jacuzzi',
+  11: 'Equipamiento y Extras',
+  12: 'Análisis del Terreno',
+  13: 'Visualización IA',
+  14: 'Revisión Final',
+};
 
 const PresupuestosFlow: React.FC = () => {
-  const { step, currentPresupuesto } = usePresupuestos();
+  const { step, currentPresupuesto, desglose, activeSteps, currentStepIndex } = usePresupuestos();
+
+  const totalSteps = activeSteps.length;
+  const visibleStep = currentStepIndex + 1;
+  const progressPct = totalSteps > 0 ? (visibleStep / totalSteps) * 100 : 0;
+  const stepTitle =
+    currentPresupuesto.modo === 'producto_suelto' && step === 11
+      ? 'Selección de Productos'
+      : STEP_LABELS[step] || '';
 
   return (
     <div className="py-8 pb-24">
       <div className="mb-8">
-        <div className="flex justify-between items-center text-sm text-gray-500 mb-2">
-          <span>Paso {step} de 13</span>
-          <span className="font-medium text-blue-600">
-            {step === 12 && 'Visualización IA'}
-            {step === 13 && 'Revisión Final'}
+        <div className="flex flex-wrap justify-between items-center text-sm text-gray-500 mb-2 gap-2">
+          <span>
+            Paso {visibleStep} de {totalSteps}
           </span>
+          <div className="flex items-center gap-4">
+            <span className="font-medium text-blue-600">{stepTitle}</span>
+            <span className="bg-blue-50 text-blue-900 border border-blue-100 px-3 py-0.5 rounded-full font-bold text-xs">
+              Total est.: {desglose.total.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+            </span>
+          </div>
         </div>
         <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
           <div
             className="h-full bg-blue-600 transition-all duration-500 ease-out"
-            style={{ width: `${(step / 13) * 100}%` }}
+            style={{ width: `${progressPct}%` }}
           />
         </div>
       </div>
@@ -65,7 +93,6 @@ const PresupuestosFlow: React.FC = () => {
         {currentPresupuesto.modo === 'producto_suelto' && (
           <>
             {step === 11 && <CarritoComponentes />}
-            {/* Si hubiera más pasos específicos de producto suelto, irían aquí */}
             {step === 14 && <RevisionPresupuesto />}
           </>
         )}

@@ -12,7 +12,13 @@ import PoolEditor2D from '../scene/2d/PoolEditor2D';
 import PoolViewer3D from '../scene/3d/PoolViewer3D';
 import ShapeSelector from './ShapeSelector';
 import DimensionPanel from './DimensionPanel';
-import { calculateSurface, calculatePerimeter, calculateVolume } from '../../utils/geometryHelpers';
+import {
+  calculateSurface,
+  calculatePerimeter,
+  calculateVolume,
+  calculateWetSurface,
+} from '../../utils/geometryHelpers';
+import { normalizePoolDimensions } from '../../utils/presupuestoAdapter';
 
 interface ConfiguradorProProps {
   initialData?: Partial<Piscina>;
@@ -42,8 +48,9 @@ const ConfiguradorPro: React.FC<ConfiguradorProProps> = ({ initialData, onSave }
 
   const metrics = useMemo(() => ({
     area: calculateSurface(shape, dims),
+    wetArea: calculateWetSurface(shape, dims),
     perimeter: calculatePerimeter(shape, dims),
-    volume: calculateVolume(shape, dims)
+    volume: calculateVolume(shape, dims),
   }), [shape, dims]);
 
   const sceneData: PoolSceneData = useMemo(() => ({
@@ -64,18 +71,15 @@ const ConfiguradorPro: React.FC<ConfiguradorProProps> = ({ initialData, onSave }
   };
 
   const handleConfirm = () => {
+    const normalized = normalizePoolDimensions(dims);
     onSave({
       tipo: 'personalizada',
       forma: shape,
-      dimensiones: {
-        ...dims,
-        largo: dims.largo || 0,
-        ancho: dims.ancho || 0,
-        profundidadMedia: (metrics.volume / metrics.area) || 1.4,
-      },
-      metrosCuadrados: metrics.area,
-      metrosLineales: metrics.perimeter,
-      volumen: metrics.volume,
+      dimensiones: normalized,
+      metrosCuadrados: Number(metrics.wetArea.toFixed(2)),
+      superficieEspejo: Number(metrics.area.toFixed(2)),
+      metrosLineales: Number(metrics.perimeter.toFixed(2)),
+      volumen: Number(metrics.volume.toFixed(2)),
     });
   };
 

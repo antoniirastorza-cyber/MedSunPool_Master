@@ -136,7 +136,7 @@ const PoolMesh: React.FC<Props> = ({ shape, dims }) => {
     copingOuterPath.lineTo(-border, -border);
     copingOuterPath.holes.push(shapePath);
 
-    const depth = (dims.profundidad_maxima || 1.5) as number;
+    const depth = (dims.profundidad_maxima ?? dims.profundidadMax ?? 1.5) as number;
     const waterGeo = new ExtrudeGeometry(shapePath, { depth: depth - 0.1, bevelEnabled: false });
     const copingGeo = new ExtrudeGeometry(copingOuterPath, { depth: 0.05, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.02 });
     const floorGeo = new ExtrudeGeometry(shapePath, { depth: 0.02, bevelEnabled: false });
@@ -145,7 +145,7 @@ const PoolMesh: React.FC<Props> = ({ shape, dims }) => {
   }, [shape, dims]);
 
   const { l: L, w: W } = getSafeDims(shape, dims);
-  const depth = (dims.profundidad_maxima || 1.5) as number;
+  const depth = (dims.profundidad_maxima ?? dims.profundidadMax ?? 1.5) as number;
 
   return (
     <group rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.5, 0]}>

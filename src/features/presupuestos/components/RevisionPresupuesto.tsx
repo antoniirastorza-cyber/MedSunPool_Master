@@ -1,154 +1,314 @@
 import React, { useState } from 'react';
 import { usePresupuestos } from '../context/PresupuestosContext';
+import { CalidadPresupuesto } from '../types/presupuestos';
+import { normalizePoolDimensions } from '../utils/presupuestoAdapter';
 import DescargarPDF from './DescargarPDF';
 
-const RevisionPresupuesto: React.FC = () => {
-  const { currentPresupuesto, saveDraft, submitForReview, prevStep } = usePresupuestos();
-  const [status, setStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
+const fmt = (n: number) =>
+  n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  const { piscina, items, playas, jacuzzis, total } = currentPresupuesto;
+const RevisionPresupuesto: React.FC = () => {
+  const {
+    currentPresupuesto,
+    desglose,
+    setCalidad,
+    updatePresupuesto,
+    saveDraft,
+    submitForReview,
+    prevStep,
+  } = usePresupuestos();
+  const [status, setStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+
+  const { piscina, playas, jacuzzis, cubierta, escalera } = currentPresupuesto;
+  const isProductoSuelto = currentPresupuesto.modo === 'producto_suelto';
+  const normalizedDims = normalizePoolDimensions(piscina?.dimensiones);
 
   const handleSave = async (submit: boolean) => {
     setStatus('saving');
+    setSaveMessage(null);
     try {
       if (submit) {
         await submitForReview();
-        alert('¡Presupuesto enviado a revisión correctamente!');
+        setSaveMessage('¡Presupuesto enviado a revisión correctamente!');
       } else {
         await saveDraft();
-        alert('Borrador guardado.');
+        setSaveMessage('Borrador guardado correctamente.');
       }
       setStatus('success');
     } catch (e) {
       console.error(e);
       setStatus('error');
+      setSaveMessage('No se pudo guardar en Firestore. Revisa permisos o conexión.');
     }
   };
 
   return (
-    <div className="max-w-4xl mx-auto">
+    <div className="max-w-5xl mx-auto">
       <h2 className="text-3xl font-bold text-gray-800 mb-6 text-center">Resumen Final</h2>
 
       <div className="bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden mb-8">
         {/* Header */}
-        <div className="bg-gray-800 text-white p-6 flex justify-between items-center">
+        <div className="bg-gray-800 text-white p-6 flex flex-wrap justify-between items-center gap-4">
           <div>
             <h3 className="font-bold text-xl">Presupuesto #{currentPresupuesto.id || 'NUEVO'}</h3>
             <p className="text-gray-400 text-sm">
-              Creado el {currentPresupuesto.fechaCreacion?.toLocaleDateString()}
+              Creado el{' '}
+              {currentPresupuesto.fechaCreacion
+                ? new Date(currentPresupuesto.fechaCreacion).toLocaleDateString('es-ES')
+                : new Date().toLocaleDateString('es-ES')}
             </p>
           </div>
-          <div className="bg-yellow-500 text-black px-3 py-1 rounded font-bold text-sm">
-            {currentPresupuesto.estado}
+          <div className="flex items-center gap-3">
+            <span className="bg-blue-900/60 text-blue-100 px-3 py-1 rounded text-xs font-semibold uppercase">
+              {isProductoSuelto ? 'Producto Suelto' : 'Piscina Completa'}
+            </span>
+            <div className="bg-yellow-500 text-black px-3 py-1 rounded font-bold text-sm">
+              {currentPresupuesto.estado}
+            </div>
           </div>
         </div>
 
         <div className="p-8 space-y-8">
-          {/* Sección Piscina */}
+          {/* Datos del cliente */}
           <section>
-            <h4 className="text-lg font-bold text-gray-800 border-b pb-2 mb-4">
-              Piscina y Estructura
-            </h4>
-            <div className="grid grid-cols-2 gap-4 text-sm">
+            <h4 className="text-lg font-bold text-gray-800 border-b pb-2 mb-4">Datos del Cliente</h4>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
               <div>
-                <span className="text-gray-500 block">Dimensiones</span>
-                <span className="font-semibold">
-                  {piscina?.dimensiones.largo}x{piscina?.dimensiones.ancho}m
-                </span>
+                <label className="block text-gray-500 mb-1">Nombre / Razón Social</label>
+                <input
+                  type="text"
+                  placeholder="Nombre del cliente"
+                  value={currentPresupuesto.clienteNombre || ''}
+                  onChange={e => updatePresupuesto({ clienteNombre: e.target.value })}
+                  className="w-full p-2.5 border border-gray-300 rounded-lg"
+                />
               </div>
               <div>
-                <span className="text-gray-500 block">Tipo</span>
-                <span className="font-semibold capitalize">{piscina?.tipo}</span>
+                <label className="block text-gray-500 mb-1">Email</label>
+                <input
+                  type="email"
+                  placeholder="cliente@correo.com"
+                  value={currentPresupuesto.clienteEmail || ''}
+                  onChange={e => updatePresupuesto({ clienteEmail: e.target.value })}
+                  className="w-full p-2.5 border border-gray-300 rounded-lg"
+                />
               </div>
               <div>
-                <span className="text-gray-500 block">Recubrimiento</span>
-                <span className="font-semibold">
-                  {currentPresupuesto.recubrimiento?.nombre || '-'}
-                </span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">Coronación</span>
-                <span className="font-semibold">
-                  {currentPresupuesto.coronacion?.nombre || '-'}
-                </span>
+                <label className="block text-gray-500 mb-1">Teléfono</label>
+                <input
+                  type="tel"
+                  placeholder="+34 600 000 000"
+                  value={currentPresupuesto.clienteTelefono || ''}
+                  onChange={e => updatePresupuesto({ clienteTelefono: e.target.value })}
+                  className="w-full p-2.5 border border-gray-300 rounded-lg"
+                />
               </div>
             </div>
           </section>
 
-          {/* Sección Extras */}
+          {/* Sección Piscina (solo en modo piscina_completa) */}
+          {!isProductoSuelto && piscina && (
+            <section>
+              <h4 className="text-lg font-bold text-gray-800 border-b pb-2 mb-4">
+                Piscina y Estructura
+              </h4>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                <div>
+                  <span className="text-gray-500 block">Forma y Tipo</span>
+                  <span className="font-semibold capitalize">
+                    {piscina.forma} ({piscina.tipo})
+                  </span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Dimensiones</span>
+                  <span className="font-semibold">
+                    {normalizedDims.largo} × {normalizedDims.ancho} m
+                  </span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Profundidad</span>
+                  <span className="font-semibold">
+                    {normalizedDims.profundidadMin}m – {normalizedDims.profundidadMax}m
+                  </span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Superficie / Perímetro / Vol.</span>
+                  <span className="font-semibold">
+                    {piscina.metrosCuadrados.toFixed(2)} m² • {piscina.metrosLineales.toFixed(2)} ml •{' '}
+                    {piscina.volumen.toFixed(2)} m³
+                  </span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Recubrimiento</span>
+                  <span className="font-semibold">
+                    {currentPresupuesto.recubrimiento?.nombre || 'No seleccionado'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Coronación</span>
+                  <span className="font-semibold">
+                    {currentPresupuesto.coronacion?.nombre || 'No seleccionada'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Escalera</span>
+                  <span className="font-semibold capitalize">
+                    {escalera?.nombre || escalera?.tipo?.replace('_', ' ') || 'Sin escalera'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Cubierta</span>
+                  <span className="font-semibold capitalize">
+                    {cubierta?.nombre || cubierta?.tipo || 'Sin cubierta'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Gama de calidad */}
+              <div className="mt-6 pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <span className="text-sm font-bold text-gray-700 block">Gama de Calidad</span>
+                  <span className="text-xs text-gray-500">
+                    Ajusta el coeficiente global de acabados y ejecución.
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  {(['Económica', 'Estándar', 'Premium'] as CalidadPresupuesto[]).map(cal => (
+                    <button
+                      key={cal}
+                      type="button"
+                      onClick={() => setCalidad(cal)}
+                      className={`px-4 py-1.5 rounded-lg text-sm font-semibold border transition-all ${
+                        desglose.calidad === cal
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                          : 'bg-white text-gray-700 border-gray-200 hover:border-blue-300'
+                      }`}
+                    >
+                      {cal}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Desglose Económico Completo por Partidas */}
           <section>
             <h4 className="text-lg font-bold text-gray-800 border-b pb-2 mb-4">
-              Extras y Equipamiento
+              Desglose de Partidas
             </h4>
 
             {playas && playas.length > 0 && (
-              <div className="mb-4">
-                <p className="font-semibold text-gray-700 mb-2">Playas:</p>
-                <ul className="list-disc list-inside text-gray-600 text-sm pl-2">
-                  {playas.map((p, i) => (
-                    <li key={i}>
-                      {p.tipo} ({p.superficie}m²)
-                    </li>
-                  ))}
-                </ul>
+              <div className="mb-3 text-xs text-gray-600">
+                <span className="font-semibold text-gray-700">Playas incluidas: </span>
+                {playas.map(p => `${p.nombre || p.tipo} (${p.superficie} m²)`).join(', ')}
               </div>
             )}
 
             {jacuzzis && jacuzzis.length > 0 && (
-              <div className="mb-4">
-                <p className="font-semibold text-gray-700 mb-2">Wellness:</p>
-                <ul className="list-disc list-inside text-gray-600 text-sm pl-2">
-                  {jacuzzis.map((j, i) => (
-                    <li key={i}>{j.nombre}</li>
-                  ))}
-                </ul>
+              <div className="mb-4 text-xs text-gray-600">
+                <span className="font-semibold text-gray-700">Wellness incluido: </span>
+                {jacuzzis.map(j => j.nombre).join(', ')}
               </div>
             )}
 
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-gray-500 border-b">
-                  <th className="pb-2">Concepto</th>
-                  <th className="pb-2 text-right">Cant.</th>
-                  <th className="pb-2 text-right">Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items?.map(item => (
-                  <tr key={item.id} className="border-b border-gray-50">
-                    <td className="py-2 text-gray-700">{item.nombre}</td>
-                    <td className="py-2 text-right text-gray-600">{item.cantidad}</td>
-                    <td className="py-2 text-right font-medium">
-                      {item.cantidad * item.precioUnitario}€
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {desglose.lineasDetalle.length === 0 ? (
+              <div className="p-6 text-center text-gray-400 bg-gray-50 rounded-xl border border-dashed border-gray-200">
+                No hay partidas añadidas todavía.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-gray-500 border-b">
+                      <th className="pb-2">Concepto</th>
+                      <th className="pb-2 text-right">Cantidad / Medida</th>
+                      <th className="pb-2 text-right">Precio Unit.</th>
+                      <th className="pb-2 text-right">Subtotal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {desglose.lineasDetalle.map((linea, index) => (
+                      <tr key={`${linea.tipo}-${index}`} className="border-b border-gray-50">
+                        <td className="py-2.5 text-gray-800 font-medium">
+                          {linea.concepto}
+                          {linea.descripcion && (
+                            <span className="block text-xs text-gray-400 font-normal">
+                              {linea.descripcion}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 text-right text-gray-600">
+                          {linea.cantidad} {linea.unidad}
+                        </td>
+                        <td className="py-2.5 text-right text-gray-600">
+                          {fmt(linea.precioUnitario)}€
+                        </td>
+                        <td className="py-2.5 text-right font-semibold text-gray-900">
+                          {fmt(linea.subtotal)}€
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           {/* Totales */}
           <section className="bg-gray-50 p-6 rounded-xl flex flex-col items-end">
-            <div className="w-full max-w-xs space-y-2">
+            <div className="w-full max-w-sm space-y-2 text-sm">
               <div className="flex justify-between text-gray-600">
-                <span>Subtotal Estimado</span>
-                <span>{(currentPresupuesto.subtotal || 0).toFixed(2)}€</span>
+                <span>Subtotal Partidas</span>
+                <span>{fmt(desglose.subtotalPartidas)}€</span>
+              </div>
+              {desglose.ajusteCalidad !== 0 && (
+                <div className="flex justify-between text-gray-600">
+                  <span>Ajuste Calidad ({desglose.calidad})</span>
+                  <span>
+                    {desglose.ajusteCalidad > 0 ? '+' : ''}
+                    {fmt(desglose.ajusteCalidad)}€
+                  </span>
+                </div>
+              )}
+              {desglose.importeDescuento > 0 && (
+                <div className="flex justify-between text-red-600">
+                  <span>Descuento aplicado</span>
+                  <span>-{fmt(desglose.importeDescuento)}€</span>
+                </div>
+              )}
+              <div className="flex justify-between text-gray-700 font-medium border-t border-gray-200 pt-2">
+                <span>Base Imponible</span>
+                <span>{fmt(desglose.baseImponible)}€</span>
               </div>
               <div className="flex justify-between text-gray-600">
-                <span>IVA (21%)</span>
-                <span>{(currentPresupuesto.iva || 0).toFixed(2)}€</span>
+                <span>IVA ({desglose.ivaPorcentaje}%)</span>
+                <span>{fmt(desglose.iva)}€</span>
               </div>
-              <div className="flex justify-between text-xl font-bold text-blue-900 border-t border-gray-200 pt-2 mt-2">
+              <div className="flex justify-between text-xl font-bold text-blue-900 border-t border-gray-300 pt-3 mt-2">
                 <span>TOTAL</span>
-                <span>{(currentPresupuesto.total || 0).toFixed(2)}€</span>
+                <span>{fmt(desglose.total)}€</span>
               </div>
             </div>
           </section>
+
+          {saveMessage && (
+            <div
+              className={`p-3 rounded-lg text-sm font-medium ${
+                status === 'error'
+                  ? 'bg-red-50 text-red-700 border border-red-200'
+                  : 'bg-green-50 text-green-700 border border-green-200'
+              }`}
+            >
+              {saveMessage}
+            </div>
+          )}
         </div>
       </div>
 
       {/* Action Bar */}
-      <div className="flex justify-between items-center bg-white p-4 rounded-xl shadow border border-gray-100 sticky bottom-4">
+      <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-4 rounded-xl shadow border border-gray-100 sticky bottom-4">
         <button
           onClick={prevStep}
           className="px-6 py-2 text-gray-600 hover:text-gray-900 font-medium"
@@ -156,19 +316,19 @@ const RevisionPresupuesto: React.FC = () => {
           ← Volver
         </button>
 
-        <div className="flex gap-4">
+        <div className="flex flex-wrap gap-3">
           <DescargarPDF />
           <button
             onClick={() => handleSave(false)}
             disabled={status === 'saving'}
-            className="px-6 py-2 bg-gray-200 text-gray-700 font-bold rounded-lg hover:bg-gray-300"
+            className="px-6 py-2 bg-gray-200 text-gray-700 font-bold rounded-lg hover:bg-gray-300 disabled:opacity-50"
           >
             Guardar Borrador
           </button>
           <button
             onClick={() => handleSave(true)}
             disabled={status === 'saving'}
-            className="px-8 py-2 bg-green-600 text-white font-bold rounded-lg shadow-md hover:bg-green-700 animate-pulse"
+            className="px-8 py-2 bg-green-600 text-white font-bold rounded-lg shadow-md hover:bg-green-700 disabled:opacity-50"
           >
             {status === 'saving' ? 'Enviando...' : 'FINALIZAR Y ENVIAR 🚀'}
           </button>

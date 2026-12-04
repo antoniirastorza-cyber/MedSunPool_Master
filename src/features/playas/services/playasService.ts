@@ -1,9 +1,9 @@
 import { addDoc, collection, deleteDoc, doc, getDocs, updateDoc } from 'firebase/firestore';
+import { FIRESTORE_COLLECTIONS } from '../../../constants/firestore';
 import { db } from '../../../services/firebase';
 import { Playa } from '../../../types/playas';
 
-// TODO: Mover 'playas' a tipos/constantes globales de colecciones
-const COLLECTION_NAME = 'playas';
+const COLLECTION_NAME = FIRESTORE_COLLECTIONS.PLAYAS;
 
 export const getPlayas = async (): Promise<Playa[]> => {
   try {

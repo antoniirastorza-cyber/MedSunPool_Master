@@ -6,6 +6,7 @@ import { Dimensiones } from '../types/presupuestos';
 import { Box, Calculator, Settings } from 'lucide-react';
 import { getPiscinas } from '../../../services/piscinasEstandarService';
 import { PiscinaEstandar } from '../../../types';
+import { normalizePoolDimensions } from '../utils/presupuestoAdapter';
 import ConfiguradorPro from './configurador/ConfiguradorPro';
 import PiscinaConfigurator from './configurador/PiscinaConfigurator';
 
@@ -28,11 +29,18 @@ const SelectorPiscina: React.FC = () => {
 
   // Estado para dimensiones locales
   const [dims, setDims] = useState<Dimensiones>(
-    currentPresupuesto.piscina?.dimensiones || {
-      largo: 8,
-      ancho: 4,
-      profundidadMedia: 1.5,
-    }
+    normalizePoolDimensions(
+      currentPresupuesto.piscina?.dimensiones || {
+        largo: 8,
+        ancho: 4,
+        profundidadMin: 1.2,
+        profundidadMax: 1.6,
+        profundidadMedia: 1.4,
+      }
+    )
+  );
+  const [selectedStandardShape, setSelectedStandardShape] = useState<string>(
+    currentPresupuesto.piscina?.forma || 'rectangular'
   );
 
   // Estados para datos reales de Firestore
@@ -62,12 +70,16 @@ const SelectorPiscina: React.FC = () => {
   const metricas = calcularMetrosPiscina(dims.largo, dims.ancho, dims.profundidadMedia);
 
   const handleStandardSelect = (pool: PiscinaEstandar) => {
-    const profMedia = (Number(pool.profundidadMin) + Number(pool.profundidadMax)) / 2;
-    setDims({
+    const normalized = normalizePoolDimensions({
       largo: Number(pool.largo),
       ancho: Number(pool.ancho),
-      profundidadMedia: Number(profMedia.toFixed(2)),
+      largo2: pool.largo2 ? Number(pool.largo2) : undefined,
+      ancho2: pool.ancho2 ? Number(pool.ancho2) : undefined,
+      profundidadMin: Number(pool.profundidadMin),
+      profundidadMax: Number(pool.profundidadMax),
     });
+    setDims(normalized);
+    setSelectedStandardShape(pool.forma || 'rectangular');
     setError(null);
   };
 
@@ -90,14 +102,16 @@ const SelectorPiscina: React.FC = () => {
   const handleSubmit = () => {
     if (!validate()) return;
 
+    const normalized = normalizePoolDimensions(dims);
     // Guardamos siempre como personalizada si no es estándar
     const tipoFinal = activeTab === 'estandar' ? 'estandar' : 'personalizada';
 
     updatePiscina({
       tipo: tipoFinal,
-      forma: 'rectangular',
-      dimensiones: dims,
+      forma: selectedStandardShape || 'rectangular',
+      dimensiones: normalized,
       metrosCuadrados: metricas.metrosCuadrados,
+      superficieEspejo: Number((normalized.largo * normalized.ancho).toFixed(2)),
       metrosLineales: metricas.metrosLineales,
       volumen: metricas.volumen,
     });
@@ -106,10 +120,12 @@ const SelectorPiscina: React.FC = () => {
   };
 
   const handleConfigSave = (poolData: any) => {
-    setDims(poolData.dimensiones);
+    const normalized = normalizePoolDimensions(poolData.dimensiones);
+    setDims(normalized);
     updatePiscina({
       ...currentPresupuesto.piscina,
       ...poolData,
+      dimensiones: normalized,
       tipo: 'personalizada',
     });
     nextStep();

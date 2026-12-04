@@ -28,7 +28,9 @@ const SelectorFiltracion: React.FC = () => {
 
         // Check if we already have a filtration item in the budget
         const existingItem = currentPresupuesto.items?.find(
-          i => i.categoria === 'tratamiento' && i.nombre.startsWith('Grupo de Filtración')
+          i =>
+            i.categoria === 'filtracion' ||
+            (i.categoria === 'tratamiento' && i.nombre.startsWith('Grupo de Filtración'))
         );
 
         if (existingItem) {
@@ -63,16 +65,17 @@ const SelectorFiltracion: React.FC = () => {
     if (!group) return;
 
     // 1. Remove existing filtration item(s) to avoid duplicates
-    // We assume 'tratamiento' category acts as our filtration slot for this wizard
     const existingItems = currentPresupuesto.items?.filter(
-      i => i.categoria === 'tratamiento' && i.nombre.startsWith('Grupo de Filtración')
+      i =>
+        i.categoria === 'filtracion' ||
+        (i.categoria === 'tratamiento' && i.nombre.startsWith('Grupo de Filtración'))
     );
     existingItems?.forEach(i => removeItem(i.id));
 
     // 2. Add new item
     addItem({
       id: `filtracion-${Date.now()}`,
-      categoria: 'tratamiento',
+      categoria: 'filtracion',
       nombre: `Grupo de Filtración: ${group.nombre}`,
       cantidad: 1,
       precioUnitario: group.precio,

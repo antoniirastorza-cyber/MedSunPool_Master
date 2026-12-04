@@ -18,6 +18,12 @@ import FiltrationGroupSelector from '../../components/filtration/FiltrationGroup
 import Pool2DBlueprint from '../../components/visualization/Pool2DBlueprint';
 import Pool3DViewer from '../../components/visualization/Pool3DViewerFinal';
 import { useAuth } from '../../contexts/AuthContext';
+import {
+  calculatePerimeter,
+  calculateSurface,
+  calculateVolume,
+} from '../../features/presupuestos/utils/geometryHelpers';
+import { normalizePoolDimensions } from '../../features/presupuestos/utils/presupuestoAdapter';
 import { catalogService } from '../../services/catalogService';
 import { getConfig } from '../../services/configuracionService';
 import { getPreciosBase } from '../../services/preciosBaseService';
@@ -92,26 +98,30 @@ const CustomCalculator: React.FC = () => {
 
   // --- 2. Real-time Metrics Calculation ---
   useEffect(() => {
-    const avgDepth = (dims.profundidadMin + dims.profundidadMax) / 2;
-    let area = 0;
-    let perimeter = 0;
-
-    if (shape === 'rectangular') {
-      area = dims.largo * dims.ancho;
-      perimeter = 2 * (dims.largo + dims.ancho);
-    } else if (shape === 'ovalada' || shape === 'rinon') {
-      area = Math.PI * (dims.largo / 2) * (dims.ancho / 2);
-      const a = dims.largo / 2;
-      const b = dims.ancho / 2;
-      perimeter = Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));
-    } else if (shape === 'l_shape') {
-      const mainArea = dims.largo * dims.ancho;
-      const legArea = (dims.largo2 || 0) * (dims.ancho2 || 0);
-      area = mainArea + legArea;
-      perimeter = 2 * (dims.largo + dims.ancho + (dims.largo2 || 0));
+    const largoVal = Number(dims.largo) || 0;
+    const anchoVal = Number(dims.ancho) || 0;
+    if (largoVal <= 0 && anchoVal <= 0) {
+      setMetrics({ volume: 0, perimeter: 0, area: 0 });
+      return;
     }
 
-    const volume = area * avgDepth;
+    const mappedDims: PoolDimensions = {
+      ...dims,
+      largo: largoVal,
+      ancho: anchoVal,
+      largo1: dims.largo1 ?? largoVal,
+      ancho1: dims.ancho1 ?? anchoVal,
+      base: dims.base ?? largoVal,
+      altura: dims.altura ?? anchoVal,
+      diametro: dims.diametro ?? largoVal,
+      lado: dims.lado ?? largoVal,
+      largo_total: dims.largo_total ?? largoVal,
+      ancho_externo: dims.ancho_externo ?? anchoVal,
+    };
+
+    const area = calculateSurface(shape, mappedDims);
+    const perimeter = calculatePerimeter(shape, mappedDims);
+    const volume = calculateVolume(shape, mappedDims);
 
     setMetrics({
       volume: parseFloat(volume.toFixed(2)),
@@ -225,15 +235,16 @@ const CustomCalculator: React.FC = () => {
     if (!clientName) return alert('Por favor, ingrese el nombre del cliente.');
     setSaving(true);
     try {
+      const normalizedDims = normalizePoolDimensions(dims);
       const payload: PiscinaPersonalizadaPayload = {
         tipo: 'Personalizada',
         forma: shape,
-        largo: dims.largo,
-        ancho: dims.ancho,
-        largo2: dims.largo2,
-        ancho2: dims.ancho2,
-        profundidadMin: dims.profundidadMin,
-        profundidadMax: dims.profundidadMax,
+        largo: normalizedDims.largo,
+        ancho: normalizedDims.ancho,
+        largo2: normalizedDims.largo2,
+        ancho2: normalizedDims.ancho2,
+        profundidadMin: normalizedDims.profundidadMin ?? 1.2,
+        profundidadMax: normalizedDims.profundidadMax ?? 1.6,
         superficie: metrics.area,
         volumen: metrics.volume,
         perimetro: metrics.perimeter,

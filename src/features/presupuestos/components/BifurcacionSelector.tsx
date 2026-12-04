@@ -1,21 +1,17 @@
 import React from 'react';
-import { usePresupuestos } from '../context/PresupuestosContext'; // Ajusta ruta relativa según estructura real
+import { usePresupuestos } from '../context/PresupuestosContext';
 
 const BifurcacionSelector: React.FC = () => {
-  const { setModoPresupuesto, nextStep, setStep } = usePresupuestos();
+  const { setModoPresupuesto, setStep } = usePresupuestos();
 
   const handleSelect = (modo: 'producto_suelto' | 'piscina_completa') => {
     setModoPresupuesto(modo);
-    // Si es producto suelto, podríamos saltar al paso de carrito (ej. paso 8)
-    // Si es piscina completa, vamos al paso 2
     if (modo === 'producto_suelto') {
-      // TODO: Definir lógica de salto para producto suelto.
-      // Por ahora lo mandamos al siguiente paso "dummy" o directo al carrito si estuviera hecho.
-      // Para esta fase, asumimos que "siguiente" es lo correcto o mostramos un alert.
-      // Saltamos directamente al paso 10: Carrito de Componentes
-      setStep(10);
+      // Salto directo al Carrito de Componentes (paso 11)
+      setStep(11);
     } else {
-      nextStep();
+      // Flujo completo de piscina (paso 2)
+      setStep(2);
     }
   };
 

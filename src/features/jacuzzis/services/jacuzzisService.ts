@@ -1,9 +1,9 @@
 import { addDoc, collection, deleteDoc, doc, getDocs, updateDoc } from 'firebase/firestore';
+import { FIRESTORE_COLLECTIONS } from '../../../constants/firestore';
 import { db } from '../../../services/firebase';
 import { Jacuzzi } from '../../../types/jacuzzis';
 
-// TODO: Mover 'jacuzzis' a tipos/constantes globales de colecciones
-const COLLECTION_NAME = 'jacuzzis';
+const COLLECTION_NAME = FIRESTORE_COLLECTIONS.JACUZZIS;
 
 export const getJacuzzis = async (): Promise<Jacuzzi[]> => {
   try {

@@ -4,7 +4,13 @@ import Pool2DBlueprint from '../../../../components/visualization/Pool2DBlueprin
 import Pool3DViewer from '../../../../components/visualization/Pool3DViewerFinal';
 import { Piscina } from '../../types/presupuestos';
 import { FIELD_METADATA, PoolDimensions, PoolShapeType, SHAPE_FIELDS } from '../scene/types';
-import { calculateSurface, calculatePerimeter, calculateVolume } from '../../utils/geometryHelpers';
+import {
+  calculateSurface,
+  calculatePerimeter,
+  calculateVolume,
+  calculateWetSurface,
+} from '../../utils/geometryHelpers';
+import { normalizePoolDimensions } from '../../utils/presupuestoAdapter';
 
 interface PiscinaConfiguratorProps {
   initialData?: Partial<Piscina>;
@@ -33,19 +39,22 @@ const PiscinaConfigurator: React.FC<PiscinaConfiguratorProps> = ({ initialData, 
   const metrics = useMemo(() => {
     return {
       area: calculateSurface(shape, dims),
+      wetArea: calculateWetSurface(shape, dims),
       perimeter: calculatePerimeter(shape, dims),
-      volume: calculateVolume(shape, dims)
+      volume: calculateVolume(shape, dims),
     };
   }, [dims, shape]);
 
   const handleConfirm = () => {
+    const normalized = normalizePoolDimensions(dims);
     onSave({
       tipo: 'personalizada',
-      forma: shape as any,
-      dimensiones: { ...dims, profundidadMedia: ((dims.profundidad_minima || 0) + (dims.profundidad_maxima || 0)) / 2 } as any,
-      metrosCuadrados: metrics.area,
-      metrosLineales: metrics.perimeter,
-      volumen: metrics.volume,
+      forma: shape,
+      dimensiones: normalized,
+      metrosCuadrados: Number(metrics.wetArea.toFixed(2)),
+      superficieEspejo: Number(metrics.area.toFixed(2)),
+      metrosLineales: Number(metrics.perimeter.toFixed(2)),
+      volumen: Number(metrics.volume.toFixed(2)),
     });
   };
 

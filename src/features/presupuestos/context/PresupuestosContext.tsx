@@ -1,28 +1,47 @@
-import React, { createContext, useContext, useState, ReactNode } from 'react';
-import {
-  Presupuesto,
-  Piscina,
-  ModoPresupuesto,
-  Escalera,
-  Cubierta,
-  Material,
-  Playa,
-  Jacuzzi,
-  ComponentePresupuesto,
-  AnalisisTerreno,
-  EstadoPresupuesto,
-} from '../types/presupuestos';
+import React, { createContext, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
+import { getConfig } from '../../../services/configuracionService';
+import { auth } from '../../../services/firebase';
+import { getPreciosBase } from '../../../services/preciosBaseService';
+import { ConfiguracionGeneral, PrecioBaseVaso } from '../../../types';
 import { crearPresupuesto, actualizarPresupuesto } from '../services/presupuestosService';
+import {
+  AnalisisTerreno,
+  CalidadPresupuesto,
+  ComponentePresupuesto,
+  Cubierta,
+  DescuentoPresupuesto,
+  Escalera,
+  EstadoPresupuesto,
+  Jacuzzi,
+  Material,
+  ModoPresupuesto,
+  Piscina,
+  Playa,
+  Presupuesto,
+  PresupuestoDesglose,
+} from '../types/presupuestos';
+import { stripUndefinedDeep } from '../utils/presupuestoAdapter';
+import { calcularDesglosePresupuesto } from '../utils/presupuestoCalculator';
+
+export const WIZARD_STEPS_PISCINA = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] as const;
+export const WIZARD_STEPS_PRODUCTO = [1, 11, 14] as const;
 
 interface PresupuestosContextType {
   currentPresupuesto: Partial<Presupuesto>;
+  desglose: PresupuestoDesglose;
   analisisTerreno: AnalisisTerreno | null;
+  config: ConfiguracionGeneral | null;
+  preciosBase: PrecioBaseVaso[];
   step: number;
+  activeSteps: readonly number[];
+  currentStepIndex: number;
 
   setStep: (step: number) => void;
   nextStep: () => void;
   prevStep: () => void;
   setModoPresupuesto: (modo: ModoPresupuesto) => void;
+  setCalidad: (calidad: CalidadPresupuesto) => void;
+  setDescuento: (descuento?: DescuentoPresupuesto) => void;
 
   updatePiscina: (piscina: Piscina) => void;
   updateEscalera: (escalera: Escalera) => void;
@@ -42,7 +61,6 @@ interface PresupuestosContextType {
   setAnalisisTerreno: (analisis: AnalisisTerreno | null) => void;
   setFotoTerrenoUrl: (url: string) => void;
 
-  // FASE 6
   saveDraft: () => Promise<string | undefined>;
   submitForReview: () => Promise<string | undefined>;
 
@@ -65,10 +83,11 @@ interface PresupuestosProviderProps {
 }
 
 export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ children }) => {
-  const [currentPresupuesto, setCurrentPresupuesto] = useState<Partial<Presupuesto>>({
+  const [rawPresupuesto, setRawPresupuesto] = useState<Partial<Presupuesto>>({
     fechaCreacion: new Date(),
     estado: 'BORRADOR',
     modo: null,
+    calidad: 'Estándar',
     playas: [],
     jacuzzis: [],
     items: [],
@@ -76,55 +95,121 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
 
   const [analisisTerreno, setAnalisisTerrenoState] = useState<AnalisisTerreno | null>(null);
   const [step, setStep] = useState(1);
+  const [config, setConfig] = useState<ConfiguracionGeneral | null>(null);
+  const [preciosBase, setPreciosBase] = useState<PrecioBaseVaso[]>([]);
 
-  // ... (vuelvo a copiar lógica previa para mantener integridad)
-  const nextStep = () => setStep(prev => prev + 1);
-  const prevStep = () => setStep(prev => Math.max(1, prev - 1));
+  useEffect(() => {
+    let active = true;
+    const loadPricingMasterData = async () => {
+      try {
+        const [loadedConfig, loadedBases] = await Promise.all([getConfig(), getPreciosBase()]);
+        if (active) {
+          setConfig(loadedConfig);
+          setPreciosBase(loadedBases);
+        }
+      } catch (err) {
+        console.error('Error loading pricing config/bases in PresupuestosProvider:', err);
+      }
+    };
+    loadPricingMasterData();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const activeSteps: readonly number[] = useMemo(() => {
+    return rawPresupuesto.modo === 'producto_suelto'
+      ? WIZARD_STEPS_PRODUCTO
+      : WIZARD_STEPS_PISCINA;
+  }, [rawPresupuesto.modo]);
+
+  const currentStepIndex = useMemo(() => {
+    const idx = activeSteps.indexOf(step);
+    return idx >= 0 ? idx : 0;
+  }, [activeSteps, step]);
+
+  const nextStep = () => {
+    setStep(prev => {
+      const idx = activeSteps.indexOf(prev);
+      if (idx === -1) return activeSteps[0];
+      return activeSteps[Math.min(activeSteps.length - 1, idx + 1)];
+    });
+  };
+
+  const prevStep = () => {
+    setStep(prev => {
+      const idx = activeSteps.indexOf(prev);
+      if (idx <= 0) return activeSteps[0];
+      return activeSteps[idx - 1];
+    });
+  };
+
   const setModoPresupuesto = (modo: ModoPresupuesto) =>
-    setCurrentPresupuesto(prev => ({ ...prev, modo }));
-  const updatePiscina = (piscina: Piscina) => setCurrentPresupuesto(prev => ({ ...prev, piscina }));
+    setRawPresupuesto(prev => ({ ...prev, modo, fechaActualizacion: new Date() }));
+
+  const setCalidad = (calidad: CalidadPresupuesto) =>
+    setRawPresupuesto(prev => ({ ...prev, calidad, fechaActualizacion: new Date() }));
+
+  const setDescuento = (descuento?: DescuentoPresupuesto) =>
+    setRawPresupuesto(prev => ({ ...prev, descuento, fechaActualizacion: new Date() }));
+
+  const updatePiscina = (piscina: Piscina) =>
+    setRawPresupuesto(prev => ({ ...prev, piscina, fechaActualizacion: new Date() }));
   const updateEscalera = (escalera: Escalera) =>
-    setCurrentPresupuesto(prev => ({ ...prev, escalera }));
+    setRawPresupuesto(prev => ({ ...prev, escalera, fechaActualizacion: new Date() }));
   const updateCubierta = (cubierta: Cubierta) =>
-    setCurrentPresupuesto(prev => ({ ...prev, cubierta }));
+    setRawPresupuesto(prev => ({ ...prev, cubierta, fechaActualizacion: new Date() }));
   const updateRecubrimiento = (recubrimiento: Material) =>
-    setCurrentPresupuesto(prev => ({ ...prev, recubrimiento }));
+    setRawPresupuesto(prev => ({ ...prev, recubrimiento, fechaActualizacion: new Date() }));
   const updateCoronacion = (coronacion: Material) =>
-    setCurrentPresupuesto(prev => ({ ...prev, coronacion }));
+    setRawPresupuesto(prev => ({ ...prev, coronacion, fechaActualizacion: new Date() }));
 
   const addPlaya = (playa: Playa) =>
-    setCurrentPresupuesto(prev => ({ ...prev, playas: [...(prev.playas || []), playa] }));
+    setRawPresupuesto(prev => ({
+      ...prev,
+      playas: [...(prev.playas || []), playa],
+      fechaActualizacion: new Date(),
+    }));
   const removePlaya = (index: number) =>
-    setCurrentPresupuesto(prev => {
+    setRawPresupuesto(prev => {
       const list = [...(prev.playas || [])];
       list.splice(index, 1);
-      return { ...prev, playas: list };
+      return { ...prev, playas: list, fechaActualizacion: new Date() };
     });
 
   const addJacuzzi = (jacuzzi: Jacuzzi) =>
-    setCurrentPresupuesto(prev => ({ ...prev, jacuzzis: [...(prev.jacuzzis || []), jacuzzi] }));
+    setRawPresupuesto(prev => ({
+      ...prev,
+      jacuzzis: [...(prev.jacuzzis || []), jacuzzi],
+      fechaActualizacion: new Date(),
+    }));
   const removeJacuzzi = (index: number) =>
-    setCurrentPresupuesto(prev => {
+    setRawPresupuesto(prev => {
       const list = [...(prev.jacuzzis || [])];
       list.splice(index, 1);
-      return { ...prev, jacuzzis: list };
+      return { ...prev, jacuzzis: list, fechaActualizacion: new Date() };
     });
 
   const addItem = (item: ComponentePresupuesto) => {
-    setCurrentPresupuesto(prev => {
+    setRawPresupuesto(prev => {
       const existing = prev.items?.find(i => i.id === item.id);
       if (existing) {
         return {
           ...prev,
           items: prev.items?.map(i => (i.id === item.id ? { ...i, cantidad: i.cantidad + 1 } : i)),
+          fechaActualizacion: new Date(),
         };
       }
-      return { ...prev, items: [...(prev.items || []), item] };
+      return { ...prev, items: [...(prev.items || []), item], fechaActualizacion: new Date() };
     });
   };
 
   const removeItem = (itemId: string) => {
-    setCurrentPresupuesto(prev => ({ ...prev, items: prev.items?.filter(i => i.id !== itemId) }));
+    setRawPresupuesto(prev => ({
+      ...prev,
+      items: prev.items?.filter(i => i.id !== itemId),
+      fechaActualizacion: new Date(),
+    }));
   };
 
   const updateItemQuantity = (itemId: string, quantity: number) => {
@@ -132,60 +217,105 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
       removeItem(itemId);
       return;
     }
-    setCurrentPresupuesto(prev => ({
+    setRawPresupuesto(prev => ({
       ...prev,
       items: prev.items?.map(i => (i.id === itemId ? { ...i, cantidad: quantity } : i)),
+      fechaActualizacion: new Date(),
     }));
   };
 
   const setAnalisisTerreno = (analisis: AnalisisTerreno | null) => {
     setAnalisisTerrenoState(analisis);
-    if (analisis) {
-      setCurrentPresupuesto(prev => ({ ...prev, analisisTerrenoId: analisis.id }));
-    }
+    setRawPresupuesto(prev => ({
+      ...prev,
+      analisisTerrenoId: analisis?.id,
+      sobrecostesTerreno: analisis?.costesExtraSugeridos || [],
+      fechaActualizacion: new Date(),
+    }));
   };
 
   const setFotoTerrenoUrl = (url: string) => {
-    setCurrentPresupuesto(prev => ({ ...prev, fotoTerrenoUrl: url }));
+    setRawPresupuesto(prev => ({ ...prev, fotoTerrenoUrl: url, fechaActualizacion: new Date() }));
   };
 
   const updatePresupuesto = (data: Partial<Presupuesto>) => {
-    setCurrentPresupuesto(prev => ({ ...prev, ...data, fechaActualizacion: new Date() }));
+    setRawPresupuesto(prev => ({ ...prev, ...data, fechaActualizacion: new Date() }));
   };
 
-  // --- FASE 6 ACTIONS ---
+  const desglose = useMemo(
+    () =>
+      calcularDesglosePresupuesto(rawPresupuesto, {
+        preciosBase,
+        config,
+        analisisTerreno,
+      }),
+    [rawPresupuesto, preciosBase, config, analisisTerreno]
+  );
 
-  const calculateTotal = (): number => {
-    // Implementación simple del total (se podría refinar)
-    let total = 0;
-    // Añadir items
-    total += (currentPresupuesto.items || []).reduce(
-      (acc, i) => acc + i.precioUnitario * i.cantidad,
-      0
-    );
-    // Añadir extras materiales/playas seria necesario si estuvieran costeados numéricamente
-    // Por simplicidad de la demo, sumamos coste playas
-    total += (currentPresupuesto.playas || []).reduce((acc, p) => acc + p.costeTotal, 0);
-    return total;
+  const currentPresupuesto: Partial<Presupuesto> = useMemo(
+    () => ({
+      ...rawPresupuesto,
+      userId: rawPresupuesto.userId || auth.currentUser?.uid,
+      sobrecostesTerreno:
+        analisisTerreno?.costesExtraSugeridos || rawPresupuesto.sobrecostesTerreno,
+      costes: {
+        vaso: desglose.vaso,
+        recubrimiento: desglose.recubrimiento,
+        coronacion: desglose.coronacion,
+        filtracion: desglose.filtracion,
+        escaleras: desglose.escaleras,
+        climatizacion: desglose.climatizacion,
+        iluminacion: desglose.iluminacion,
+        limpieza: desglose.limpieza,
+        tratamientoAgua: desglose.tratamientoAgua,
+        playas: desglose.playas,
+        jacuzzis: desglose.jacuzzis,
+        cubierta: desglose.cubierta,
+        accesoriosOtros: desglose.accesoriosOtros,
+        sobrecostesTerreno: desglose.sobrecostesTerreno,
+        subtotalPartidas: desglose.subtotalPartidas,
+        ajusteCalidad: desglose.ajusteCalidad,
+        descuento: desglose.importeDescuento,
+        baseImponible: desglose.baseImponible,
+        iva: desglose.iva,
+        total: desglose.total,
+      },
+      lineasDetalle: desglose.lineasDetalle,
+      subtotal: desglose.baseImponible,
+      iva: desglose.iva,
+      total: desglose.total,
+    }),
+    [rawPresupuesto, analisisTerreno, desglose]
+  );
+
+  const buildPersistablePresupuesto = (estado: EstadoPresupuesto): Presupuesto => {
+    const uid = rawPresupuesto.userId || auth.currentUser?.uid;
+    return stripUndefinedDeep({
+      ...(currentPresupuesto as Presupuesto),
+      userId: uid,
+      fechaCreacion: rawPresupuesto.fechaCreacion || new Date(),
+      fechaActualizacion: new Date(),
+      estado,
+      playas: currentPresupuesto.playas || [],
+      jacuzzis: currentPresupuesto.jacuzzis || [],
+      items: currentPresupuesto.items || [],
+      subtotal: desglose.baseImponible,
+      iva: desglose.iva,
+      total: desglose.total,
+    });
   };
 
   const saveDraft = async () => {
-    const total = calculateTotal();
-    const presupuestoCompleto = {
-      ...currentPresupuesto,
-      subtotal: total,
-      iva: total * 0.21,
-      total: total * 1.21,
-      estado: 'BORRADOR' as EstadoPresupuesto,
-    };
+    const presupuestoCompleto = buildPersistablePresupuesto('BORRADOR');
 
     try {
       if (presupuestoCompleto.id) {
         await actualizarPresupuesto(presupuestoCompleto.id, presupuestoCompleto);
+        setRawPresupuesto(prev => ({ ...prev, estado: 'BORRADOR' }));
         return presupuestoCompleto.id;
       } else {
-        const id = await crearPresupuesto(presupuestoCompleto as Presupuesto);
-        setCurrentPresupuesto(prev => ({ ...prev, id }));
+        const id = await crearPresupuesto(presupuestoCompleto);
+        setRawPresupuesto(prev => ({ ...prev, id, estado: 'BORRADOR' }));
         return id;
       }
     } catch (err) {
@@ -195,24 +325,16 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
   };
 
   const submitForReview = async () => {
-    const total = calculateTotal();
-    const presupuestoCompleto = {
-      ...currentPresupuesto,
-      subtotal: total,
-      iva: total * 0.21,
-      total: total * 1.21,
-      estado: 'EN_REVISION' as EstadoPresupuesto,
-    };
+    const presupuestoCompleto = buildPersistablePresupuesto('EN_REVISION');
 
     try {
-      // Si ya tiene ID actualizamos, si no creamos
       if (presupuestoCompleto.id) {
         await actualizarPresupuesto(presupuestoCompleto.id, presupuestoCompleto);
-        setCurrentPresupuesto(presupuestoCompleto);
+        setRawPresupuesto(prev => ({ ...prev, estado: 'EN_REVISION' }));
         return presupuestoCompleto.id;
       } else {
-        const id = await crearPresupuesto(presupuestoCompleto as Presupuesto);
-        setCurrentPresupuesto({ ...presupuestoCompleto, id });
+        const id = await crearPresupuesto(presupuestoCompleto);
+        setRawPresupuesto(prev => ({ ...prev, id, estado: 'EN_REVISION' }));
         return id;
       }
     } catch (err) {
@@ -222,10 +344,11 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
   };
 
   const resetPresupuesto = () => {
-    setCurrentPresupuesto({
+    setRawPresupuesto({
       fechaCreacion: new Date(),
       estado: 'BORRADOR',
       modo: null,
+      calidad: 'Estándar',
       playas: [],
       jacuzzis: [],
       items: [],
@@ -238,12 +361,19 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
     <PresupuestosContext.Provider
       value={{
         currentPresupuesto,
+        desglose,
         analisisTerreno,
+        config,
+        preciosBase,
         step,
+        activeSteps,
+        currentStepIndex,
         setStep,
         nextStep,
         prevStep,
         setModoPresupuesto,
+        setCalidad,
+        setDescuento,
         updatePiscina,
         updateEscalera,
         updateCubierta,

@@ -11,20 +11,26 @@ import {
   where,
 } from 'firebase/firestore';
 import { FIRESTORE_COLLECTIONS } from '../../../constants/firestore';
+import { catalogService } from '../../../services/catalogService';
 import { climatizacionService } from '../../../services/climatizacionService';
 import { getConfig } from '../../../services/configuracionService';
 import { db } from '../../../services/firebase';
 import { iluminacionService } from '../../../services/iluminacionService';
 import { limpiezaService } from '../../../services/limpiezaService';
 import { generateQuotePDF } from '../../../services/pdfService';
+import { getPreciosBase } from '../../../services/preciosBaseService';
 import { getProducts } from '../../../services/productosService';
+import { getTratamientoAguaItems } from '../../../services/tratamientoAguaService';
 import {
   AnalisisTerreno,
   ComponentePresupuesto,
   Dimensiones,
   EstadoPresupuesto,
   Presupuesto,
+  PresupuestoDesglose,
 } from '../types/presupuestos';
+import { presupuestoToQuotePayload } from '../utils/presupuestoAdapter';
+import { calcularDesglosePresupuesto } from '../utils/presupuestoCalculator';
 
 // --- FUNCIONES DE CÁLCULO (FASE 3, 4, 5) ---
 export const calcularMetrosPiscina = (
@@ -159,7 +165,26 @@ export const getCatalogoComponentes = async (): Promise<ComponentePresupuesto[]>
     console.error('Err loading iluminacion', e);
   }
 
-  // 4. Productos Generales
+  // 4. Tratamiento de Agua
+  try {
+    const tratamientos = await getTratamientoAguaItems();
+    tratamientos.forEach(t => {
+      if (t.activo !== false) {
+        catalogo.push({
+          id: t.id,
+          categoria: 'tratamiento',
+          nombre: t.nombre,
+          cantidad: 1,
+          precioUnitario: Number(t.precio || 0),
+          variante: t.tipo,
+        });
+      }
+    });
+  } catch (e) {
+    console.error('Err loading tratamiento agua', e);
+  }
+
+  // 5. Productos Generales
   try {
     const productos = await getProducts(true);
     productos.forEach(p => {
@@ -281,24 +306,35 @@ export const obtenerPresupuestosPorEstado = async (
 };
 
 /**
- * Genera un PDF del presupuesto usando pdfService y configuración real
+ * Genera un PDF del presupuesto usando pdfService, catálogo y desglose económico real
  */
-export const generarPdfPresupuesto = async (presupuesto: Presupuesto): Promise<void> => {
+export const generarPdfPresupuesto = async (
+  presupuesto: Partial<Presupuesto>,
+  desglose?: PresupuestoDesglose
+): Promise<void> => {
   try {
-    console.log('📄 Generando PDF real para:', presupuesto.id);
+    console.log('📄 Generando PDF real para:', presupuesto.id || 'BORRADOR');
 
-    // 1. Obtener Configuración
-    const config = await getConfig();
+    const [config, catalogoItems] = await Promise.all([
+      getConfig(),
+      catalogService.getUnifiedCatalog().catch(err => {
+        console.warn('No se pudo cargar el catálogo completo para el PDF:', err);
+        return [];
+      }),
+    ]);
 
-    // 2. Obtener Catalogo unificado para detalles de productos
-    const catalogoItems: any[] = [];
+    const desgloseFinal =
+      desglose ||
+      calcularDesglosePresupuesto(presupuesto, {
+        preciosBase: await getPreciosBase().catch(() => []),
+        config,
+      });
 
-    // Adaptar Presupuesto a PiscinaPersonalizadaPayload si es necesario
-    // Por ahora, casteamos asumiendo compatibilidad de campos básicos
-    await generateQuotePDF(presupuesto as any, config, catalogoItems);
+    const payload = presupuestoToQuotePayload(presupuesto, desgloseFinal, config);
+    await generateQuotePDF(payload, config, catalogoItems);
   } catch (e) {
     console.error('Error generando PDF:', e);
-    alert('Error generando el PDF. Consulte la consola.');
+    throw e;
   }
 };
 // End of file

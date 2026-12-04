@@ -56,9 +56,11 @@ const AdminAprobacion: React.FC = () => {
                   Cliente ID: {p.clienteId || 'Anónimo'} | {p.fechaCreacion.toLocaleDateString()}
                 </p>
                 <div className="mt-2 text-sm">
-                  <span className="font-medium">Total: {p.total}€</span> •
+                  <span className="font-medium">Total: {(p.total || 0).toFixed(2)}€</span> •
                   <span className="ml-2 capitalize">
-                    {p.piscina?.tipo} {p.piscina?.dimensiones.largo}x{p.piscina?.dimensiones.ancho}m
+                    {p.modo === 'producto_suelto'
+                      ? `Producto Suelto (${p.items?.length || 0} items)`
+                      : `${p.piscina?.tipo || 'personalizada'} ${p.piscina?.dimensiones?.largo || 0}x${p.piscina?.dimensiones?.ancho || 0}m`}
                   </span>
                 </div>
               </div>

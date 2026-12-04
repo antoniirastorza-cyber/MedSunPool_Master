@@ -23,7 +23,12 @@ export const useAuth = () => {
 };
 
 // Correos que SIEMPRE deben ser Admin (Seguridad ante fallos de DB)
-const ADMIN_WHITELIST = ['superadmin@medsunpool.com', 'admin@test.com', 'info@medsunpool.com'];
+const ADMIN_WHITELIST = [
+  'superadmin@medsunpool.com',
+  'admin@test.com',
+  'info@medsunpool.com',
+  'antoni.irastorza@gmail.com',
+];
 
 // Helper to remove undefined values which cause Firestore errors
 const cleanUndefined = (obj: any) => {

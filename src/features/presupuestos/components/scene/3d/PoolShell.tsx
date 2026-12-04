@@ -18,7 +18,7 @@ export const PoolShell: React.FC<Props> = ({ shape, dimensions }) => {
       radio_esquinas = 0.5, variante_triangulo = 'isosceles'
     } = dimensions;
 
-    const d = dimensions.profundidad_maxima || 1.6;
+    const d = dimensions.profundidad_maxima ?? dimensions.profundidadMax ?? 1.6;
 
     switch (shape) {
       case 'cuadrada': {
@@ -111,10 +111,10 @@ export const PoolShell: React.FC<Props> = ({ shape, dimensions }) => {
 
   return (
     <group rotation={[-Math.PI / 2, 0, 0]}>
-      <mesh geometry={shellGeometry} position={[0, 0, -(dimensions.profundidad_maxima || 1.6)]}>
+      <mesh geometry={shellGeometry} position={[0, 0, -(dimensions.profundidad_maxima ?? dimensions.profundidadMax ?? 1.6)]}>
         <meshStandardMaterial color="#ffffff" side={2} />
       </mesh>
-      <mesh geometry={waterGeometry} position={[0, 0, -(dimensions.profundidad_maxima || 1.6) + 0.05]}>
+      <mesh geometry={waterGeometry} position={[0, 0, -(dimensions.profundidad_maxima ?? dimensions.profundidadMax ?? 1.6) + 0.05]}>
         <meshStandardMaterial color="#48cae4" transparent opacity={0.6} />
       </mesh>
     </group>

@@ -378,9 +378,16 @@ export type LineaDetalleTipo =
   | 'FILTRACION'
   | 'ILUMINACION'
   | 'LIMPIEZA'
+  | 'TRATAMIENTO_AGUA'
   | 'EXTRAS'
   | 'RECUBRIMIENTO'
-  | 'CORONACION';
+  | 'CORONACION'
+  | 'PLAYA'
+  | 'JACUZZI'
+  | 'CUBIERTA'
+  | 'TERRENO'
+  | 'CALIDAD'
+  | 'DESCUENTO';
 
 export interface LineaDetallePresupuesto {
   concepto: string;
@@ -397,6 +404,8 @@ export interface LineaDetallePresupuesto {
 export interface PiscinaPersonalizadaPayload {
   id?: string;
   tipo: 'Personalizada';
+  modo?: 'producto_suelto' | 'piscina_completa' | null;
+  desgloseCompleto?: boolean;
   forma?: PoolShapeType; // New field
   largo: number;
   ancho: number;
@@ -459,6 +468,16 @@ export interface PiscinaPersonalizadaPayload {
     escalera?: number; // Stair cost
     filtracion?: number; // Filtration group cost
     iluminacion?: number;
+    climatizacion?: number;
+    limpieza?: number;
+    tratamientoAgua?: number;
+    playas?: number;
+    jacuzzis?: number;
+    cubierta?: number;
+    terreno?: number;
+    subtotalPartidas?: number;
+    ajusteCalidad?: number;
+    descuento?: number;
     extras: number;
     totalNeto: number;
     iva: number;

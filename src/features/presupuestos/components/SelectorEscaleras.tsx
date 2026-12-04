@@ -10,7 +10,8 @@ import { StairParams, StairPricingConfig, StairQuoteLine, StairType } from '../.
 import { Escalera, TipoEscalera } from '../types/presupuestos';
 
 const SelectorEscaleras: React.FC = () => {
-  const { currentPresupuesto, updateEscalera, addItem, nextStep, prevStep } = usePresupuestos();
+  const { currentPresupuesto, updateEscalera, addItem, removeItem, nextStep, prevStep } =
+    usePresupuestos();
 
   // Estado local para controlar el flujo
   const [view, setView] = useState<'selection' | 'configuration'>('selection');
@@ -33,9 +34,17 @@ const SelectorEscaleras: React.FC = () => {
     loadConfig();
   }, []);
 
+  const clearPreviousStairItems = () => {
+    const prevStairs = (currentPresupuesto.items || []).filter(
+      i => i.categoria === 'escalera' || i.id.startsWith('escalera-')
+    );
+    prevStairs.forEach(i => removeItem(i.id));
+  };
+
   // 1. Manejar selección del tipo
   const handleSelectType = (type: StairType | 'sin_escalera') => {
     if (type === 'sin_escalera') {
+      clearPreviousStairItems();
       // Caso simple: Guardamos y avanzamos sin configurar
       updateEscalera({ tipo: 'sin_escalera' });
       nextStep();
@@ -49,28 +58,31 @@ const SelectorEscaleras: React.FC = () => {
 
   // 2. Manejar guardado desde el configurador
   const handleSaveStair = (quoteLine: StairQuoteLine) => {
+    clearPreviousStairItems();
+
     // A. Guardamos la definición técnica en el presupuesto (Escalera)
     const nuevaEscalera: Escalera = {
       tipo: quoteLine.tipo as TipoEscalera, // Casteo seguro pues los tipos coinciden mayormente
+      nombre: quoteLine.nombre,
       peldaños:
         quoteLine.parametros?.numeroEscalones ||
         (quoteLine.nombre.includes('INOX')
           ? parseInt(quoteLine.nombre.match(/\d+/)?.[0] || '0')
           : 0),
       ancho: quoteLine.parametros?.largoEscalones || quoteLine.parametros?.diametro || 0,
+      precio: quoteLine.subtotal,
     };
     updateEscalera(nuevaEscalera);
 
-    // B. Añadimos el item económico al carrito del presupuesto
-    // Usamos un ID fijo o generado para evitar duplicados si editan varias veces
+    // B. Añadimos el item económico al carrito del presupuesto (base imponible antes de IVA)
     const itemId = `escalera-${Date.now()}`;
 
     addItem({
       id: itemId,
-      categoria: 'otro', // O una categoría más específica si existe
+      categoria: 'escalera',
       nombre: quoteLine.nombre,
       cantidad: 1,
-      precioUnitario: quoteLine.total, // Usamos el total calculado (incluye extras, recubrimiento, etc)
+      precioUnitario: quoteLine.subtotal,
       variante: quoteLine.recubrimiento
         ? `Con recubrimiento ${quoteLine.recubrimiento.material}`
         : undefined,

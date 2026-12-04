@@ -1,29 +1,12 @@
-// ... (Tipos anteriores: TipoPiscina, FormaPiscina, Dimensiones, Piscina, Escalera, Cubierta) ...
+import { LineaDetallePresupuesto, PoolShapeType } from '../../../types';
 
 export type TipoPiscina = 'estandar' | 'personalizada';
 export type FormaPiscina =
-  | 'rectangular'
-  | 'riñon'
-  | 'libre'
-  | 'ovalada'
+  | PoolShapeType
   | 'L'
-  | 'rinon'
-  | 'circulo'
-  | 'triangulo'
   | 'u'
-  | 'rectangular'
-  | 'riñon'
-  | 'libre'
-  | 'ovalada'
-  | 'L'
-  | 'rinon'
   | 'circulo'
-  | 'triangulo'
-  | 'u'
-  | 'forma_t'
-  | 'teardrop'
-  | 'yin_yang'
-  | 'eight';
+  | 'riñon';
 
 export interface Dimensiones {
   largo: number;
@@ -43,7 +26,8 @@ export interface Piscina {
   tipo: TipoPiscina;
   forma: FormaPiscina | string; // Allow string for flexibility with 'PoolShapeType'
   dimensiones: Dimensiones;
-  metrosCuadrados: number;
+  metrosCuadrados: number; // Superficie mojada (suelo + paredes)
+  superficieEspejo?: number; // Superficie de lámina de agua
   metrosLineales: number;
   volumen: number;
 }
@@ -58,15 +42,31 @@ export type TipoEscalera =
 
 export interface Escalera {
   tipo: TipoEscalera;
+  nombre?: string;
   peldaños?: number;
   ancho?: number;
+  precio?: number;
 }
 
-export type TipoCubierta = 'manual' | 'motorizada' | 'ninguna';
+export type TipoCubierta =
+  | 'manual'
+  | 'motorizada'
+  | 'automatica'
+  | 'elevada'
+  | 'telescopica'
+  | 'manta'
+  | 'ninguna'
+  | string;
 
 export interface Cubierta {
+  id?: string;
   tipo: TipoCubierta;
+  nombre?: string;
   modelo?: string;
+  precioUnitario?: number;
+  unidad?: string;
+  superficieCalculada?: number;
+  costeTotal?: number;
   cajaAlojamiento?: boolean;
 }
 
@@ -81,22 +81,37 @@ export interface Material {
   color?: string;
 }
 
-export type TipoPlaya = 'progresiva' | 'tumbona' | 'interactiva';
+export type TipoPlaya =
+  | 'progresiva'
+  | 'solarium'
+  | 'tumbonas'
+  | 'tumbona'
+  | 'interactiva'
+  | 'otro'
+  | string;
 
 export interface Playa {
   id?: string; // Para identificar si hay varias
+  nombre?: string;
   tipo: TipoPlaya;
   superficie: number; // m2
   precioM2: number;
   costeTotal: number;
 }
 
-export type TipoJacuzzi = 'burbuja' | 'chorros' | 'cascada';
+export type TipoJacuzzi =
+  | 'burbuja'
+  | 'chorros'
+  | 'cascada'
+  | 'hidromasaje'
+  | 'otro'
+  | string;
 
 export interface Jacuzzi {
   id?: string; // uuid
   tipo: TipoJacuzzi;
   nombre: string;
+  personas?: number;
   precio: number;
 }
 
@@ -104,7 +119,15 @@ export interface Jacuzzi {
 
 export interface ComponentePresupuesto {
   id: string;
-  categoria: 'iluminacion' | 'climatizacion' | 'limpieza' | 'tratamiento' | 'otro';
+  categoria:
+    | 'filtracion'
+    | 'escalera'
+    | 'iluminacion'
+    | 'climatizacion'
+    | 'limpieza'
+    | 'tratamiento'
+    | 'accesorio'
+    | 'otro';
   nombre: string;
   cantidad: number;
   precioUnitario: number;
@@ -120,14 +143,63 @@ export type EstadoPresupuesto =
   | 'RECHAZADO';
 export type ModoPresupuesto = 'producto_suelto' | 'piscina_completa' | null;
 
+export type CalidadPresupuesto = 'Económica' | 'Estándar' | 'Premium';
+
+export interface DescuentoPresupuesto {
+  tipo: '%' | '€';
+  valor: number;
+  motivo?: string;
+}
+
+export type VasoTarifaFuente =
+  | 'precios_base_vaso'
+  | 'config_general'
+  | 'tramo_aproximado'
+  | 'sin_tarifa';
+
+export interface PresupuestoDesglose {
+  vaso: number;
+  vasoFuente: VasoTarifaFuente;
+  recubrimiento: number;
+  coronacion: number;
+  filtracion: number;
+  escaleras: number;
+  climatizacion: number;
+  iluminacion: number;
+  limpieza: number;
+  tratamientoAgua: number;
+  playas: number;
+  jacuzzis: number;
+  cubierta: number;
+  accesoriosOtros: number;
+  sobrecostesTerreno: number;
+  subtotalPartidas: number;
+  calidad: CalidadPresupuesto;
+  multiplicadorCalidad: number;
+  ajusteCalidad: number;
+  subtotalConCalidad: number;
+  importeDescuento: number;
+  baseImponible: number;
+  ivaPorcentaje: number;
+  iva: number;
+  total: number;
+  lineasDetalle: LineaDetallePresupuesto[];
+}
+
 export interface Presupuesto {
   id?: string;
   userId?: string;
   clienteId?: string;
+  clienteNombre?: string;
+  clienteEmail?: string;
+  clienteTelefono?: string;
+  comentarios?: string;
   fechaCreacion: Date;
   fechaActualizacion: Date;
   estado: EstadoPresupuesto;
   modo: ModoPresupuesto;
+  calidad?: CalidadPresupuesto;
+  descuento?: DescuentoPresupuesto;
 
   piscina?: Piscina;
   escalera?: Escalera;
@@ -143,6 +215,34 @@ export interface Presupuesto {
 
   fotoTerrenoUrl?: string;
   analisisTerrenoId?: string;
+  sobrecostesTerreno?: {
+    concepto: string;
+    importe: number;
+  }[];
+
+  costes?: {
+    vaso: number;
+    recubrimiento: number;
+    coronacion: number;
+    filtracion: number;
+    escaleras: number;
+    climatizacion: number;
+    iluminacion: number;
+    limpieza: number;
+    tratamientoAgua: number;
+    playas: number;
+    jacuzzis: number;
+    cubierta: number;
+    accesoriosOtros: number;
+    sobrecostesTerreno: number;
+    subtotalPartidas: number;
+    ajusteCalidad: number;
+    descuento: number;
+    baseImponible: number;
+    iva: number;
+    total: number;
+  };
+  lineasDetalle?: LineaDetallePresupuesto[];
 
   subtotal: number;
   iva: number;

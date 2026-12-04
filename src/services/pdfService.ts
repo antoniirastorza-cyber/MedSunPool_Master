@@ -78,8 +78,8 @@ export const generateQuotePDF = async (
   doc.setTextColor(0, 0, 0);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  doc.text(`Ref: ${quote.id?.substring(0, 8).toUpperCase()}`, 15, 62);
-  doc.text(`Fecha: ${new Date().toLocaleDateString()}`, 15, 67);
+  doc.text(`Ref: ${quote.id ? quote.id.substring(0, 8).toUpperCase() : 'BORRADOR'}`, 15, 62);
+  doc.text(`Fecha: ${new Date().toLocaleDateString('es-ES')}`, 15, 67);
   doc.text(`Validez: 15 días`, 15, 72);
 
   doc.setFont('helvetica', 'bold');
@@ -93,25 +93,37 @@ export const generateQuotePDF = async (
   doc.setFillColor(245, 245, 245);
   doc.rect(15, 80, 180, 30, 'F');
 
+  const isProductoSuelto = quote.modo === 'producto_suelto' || (quote.largo <= 0 && quote.ancho <= 0);
+
   doc.setFontSize(11);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(primaryColor);
-  doc.text(`Configuración Piscina ${quote.largo}x${quote.ancho}m`, 20, 88);
+  doc.text(
+    isProductoSuelto
+      ? 'Presupuesto de Productos y Equipamiento'
+      : `Configuración Piscina ${quote.largo}x${quote.ancho}m`,
+    20,
+    88
+  );
 
   doc.setFontSize(9);
   doc.setTextColor(0, 0, 0);
   doc.setFont('helvetica', 'normal');
 
-  const detailsLeft = [
-    `Modelo: Personalizada ${quote.forma}`,
-    `Profundidad: ${quote.profundidadMin}m - ${quote.profundidadMax}m`,
-    `Volumen: ${quote.volumen} m³`,
-  ];
-  const detailsRight = [
-    `Superficie Vaso: ${quote.superficie} m²`,
-    `Perímetro: ${quote.perimetro} ml`,
-    `Calidad: ${quote.calidad}`,
-  ];
+  const detailsLeft = isProductoSuelto
+    ? [`Modalidad: Producto Suelto`, `Partidas incluidas: ${quote.lineasDetalle?.length || 0}`]
+    : [
+        `Modelo: Personalizada ${quote.forma || 'rectangular'}`,
+        `Profundidad: ${quote.profundidadMin}m - ${quote.profundidadMax}m`,
+        `Volumen: ${quote.volumen} m³`,
+      ];
+  const detailsRight = isProductoSuelto
+    ? [`Calidad: ${quote.calidad || 'Estándar'}`, `Estado: ${quote.estado}`]
+    : [
+        `Superficie Vaso: ${quote.superficie} m²`,
+        `Perímetro: ${quote.perimetro} ml`,
+        `Calidad: ${quote.calidad}`,
+      ];
 
   let yPos = 95;
   detailsLeft.forEach(d => {
@@ -157,33 +169,46 @@ export const generateQuotePDF = async (
     return text;
   };
 
-  const tableData: any[] = [
-    ['Vaso y Estructura (Hormigón Gunitado)', 'Global', fmt(quote.costes.vaso)],
-    [
-      `Sistema de Filtración\n(${getProductWithComments(quote.bombaId)} + ${getProductWithComments(quote.filtroId)})`,
-      'Kit',
-      fmt(quote.costes.equipamiento),
-    ],
-    [
-      `Recubrimiento:\n${getProductWithComments(quote.recubrimientoId)}`,
-      `${quote.superficie} m²`,
-      fmt(quote.costes.recubrimiento),
-    ],
-    [
-      `Coronación:\n${getProductWithComments(quote.coronacionId)}`,
-      `${quote.perimetro} ml`,
-      fmt(quote.costes.coronacion),
-    ],
-  ];
+  const tableData: any[] = [];
 
-  // Add Extras
-  if (quote.extrasIds && quote.extrasIds.length > 0) {
-    quote.extrasIds.forEach(id => {
-      const item = items.find(i => i.id === id);
-      if (item) {
-        tableData.push([`Extra: ${getProductWithComments(item.id)}`, 'Unidad', fmt(item.precio)]);
-      }
+  if (quote.desgloseCompleto && quote.lineasDetalle && quote.lineasDetalle.length > 0) {
+    quote.lineasDetalle.forEach(linea => {
+      const descText = linea.descripcion ? `${linea.concepto}\n${linea.descripcion}` : linea.concepto;
+      tableData.push([
+        descText,
+        `${linea.cantidad} ${linea.unidad}`,
+        fmt(linea.subtotal),
+      ]);
     });
+  } else {
+    tableData.push(
+      ['Vaso y Estructura (Hormigón Gunitado)', 'Global', fmt(quote.costes.vaso)],
+      [
+        `Sistema de Filtración\n(${getProductWithComments(quote.bombaId)} + ${getProductWithComments(quote.filtroId)})`,
+        'Kit',
+        fmt(quote.costes.equipamiento),
+      ],
+      [
+        `Recubrimiento:\n${getProductWithComments(quote.recubrimientoId)}`,
+        `${quote.superficie} m²`,
+        fmt(quote.costes.recubrimiento),
+      ],
+      [
+        `Coronación:\n${getProductWithComments(quote.coronacionId)}`,
+        `${quote.perimetro} ml`,
+        fmt(quote.costes.coronacion),
+      ]
+    );
+
+    // Add Extras
+    if (quote.extrasIds && quote.extrasIds.length > 0) {
+      quote.extrasIds.forEach(id => {
+        const item = items.find(i => i.id === id);
+        if (item) {
+          tableData.push([`Extra: ${getProductWithComments(item.id)}`, 'Unidad', fmt(item.precio)]);
+        }
+      });
+    }
   }
 
   // Add Gifts (Phase F logic)
@@ -212,16 +237,29 @@ export const generateQuotePDF = async (
     });
   }
 
-  // Calculate Discount
+  // Calculate Discount & Totals (preserve exact penny-level parity for unified desglose)
+  const useUnifiedTotals = Boolean(quote.desgloseCompleto);
   let discountVal = 0;
-  if (quote.descuentoAprobado) {
-    if (quote.descuentoAprobado.tipo === '€') discountVal = quote.descuentoAprobado.valor;
-    else discountVal = quote.costes.totalNeto * (quote.descuentoAprobado.valor / 100);
-  }
+  let subtotalBruto = quote.costes.totalNeto;
+  let finalNeto = quote.costes.totalNeto;
+  let finalIVA = finalNeto * (config.iva / 100);
+  let finalTotal = finalNeto + finalIVA;
 
-  const finalNeto = quote.costes.totalNeto - discountVal;
-  const finalIVA = finalNeto * (config.iva / 100);
-  const finalTotal = finalNeto + finalIVA;
+  if (useUnifiedTotals) {
+    subtotalBruto = quote.costes.subtotalPartidas ?? quote.costes.totalNeto;
+    discountVal = quote.costes.descuento ?? 0;
+    finalNeto = quote.costes.totalNeto;
+    finalIVA = quote.costes.iva;
+    finalTotal = quote.costes.total;
+  } else {
+    if (quote.descuentoAprobado) {
+      if (quote.descuentoAprobado.tipo === '€') discountVal = quote.descuentoAprobado.valor;
+      else discountVal = quote.costes.totalNeto * (quote.descuentoAprobado.valor / 100);
+    }
+    finalNeto = quote.costes.totalNeto - discountVal;
+    finalIVA = finalNeto * (config.iva / 100);
+    finalTotal = finalNeto + finalIVA;
+  }
 
   autoTable(doc, {
     startY: 120,
@@ -239,11 +277,23 @@ export const generateQuotePDF = async (
   // --- 5. Totals ---
 
   // @ts-expect-error - lastAutoTable property added by autoTable plugin
-  const finalY = doc.lastAutoTable.finalY + 10;
+  let totalsY = doc.lastAutoTable.finalY + 10;
 
   doc.setFontSize(10);
-  doc.text(`Subtotal Neto:`, 140, finalY);
-  doc.text(fmt(quote.costes.totalNeto), 195, finalY, { align: 'right' });
+  doc.text(useUnifiedTotals ? 'Subtotal Partidas:' : 'Subtotal Neto:', 135, totalsY);
+  doc.text(fmt(subtotalBruto), 195, totalsY, { align: 'right' });
+  totalsY += 6;
+
+  if (useUnifiedTotals && quote.costes.ajusteCalidad && quote.costes.ajusteCalidad !== 0) {
+    doc.text(`Ajuste Calidad (${quote.calidad}):`, 135, totalsY);
+    doc.text(
+      `${quote.costes.ajusteCalidad > 0 ? '+' : ''}${fmt(quote.costes.ajusteCalidad)}`,
+      195,
+      totalsY,
+      { align: 'right' }
+    );
+    totalsY += 6;
+  }
 
   if (discountVal > 0) {
     doc.setTextColor(220, 50, 50);
@@ -251,13 +301,15 @@ export const generateQuotePDF = async (
       quote.descuentoAprobado?.tipo === '%'
         ? `Descuento (${quote.descuentoAprobado.valor}%)`
         : `Descuento Especial`;
-    doc.text(label, 140, finalY + 5);
-    doc.text(`- ${fmt(discountVal)}`, 195, finalY + 5, { align: 'right' });
+    doc.text(label, 135, totalsY);
+    doc.text(`- ${fmt(discountVal)}`, 195, totalsY, { align: 'right' });
+    totalsY += 5;
 
     if (quote.descuentoAprobado?.motivo) {
       doc.setFontSize(8);
       doc.setFont('helvetica', 'italic');
-      doc.text(`(${quote.descuentoAprobado.motivo})`, 140, finalY + 9);
+      doc.text(`(${quote.descuentoAprobado.motivo})`, 135, totalsY);
+      totalsY += 5;
     }
 
     doc.setTextColor(0, 0, 0);
@@ -265,14 +317,24 @@ export const generateQuotePDF = async (
     doc.setFont('helvetica', 'normal');
   }
 
-  doc.text(`IVA (${config.iva}%):`, 140, finalY + 15);
-  doc.text(fmt(finalIVA), 195, finalY + 15, { align: 'right' });
+  if (useUnifiedTotals) {
+    doc.setFont('helvetica', 'bold');
+    doc.text('Base Imponible:', 135, totalsY);
+    doc.text(fmt(finalNeto), 195, totalsY, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    totalsY += 6;
+  }
+
+  doc.text(`IVA (${config.iva}%):`, 135, totalsY);
+  doc.text(fmt(finalIVA), 195, totalsY, { align: 'right' });
+  totalsY += 9;
 
   doc.setFontSize(14);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(primaryColor);
-  doc.text(`TOTAL:`, 140, finalY + 25);
-  doc.text(fmt(finalTotal), 195, finalY + 25, { align: 'right' });
+  doc.text(`TOTAL:`, 135, totalsY);
+  doc.text(fmt(finalTotal), 195, totalsY, { align: 'right' });
+  const finalY = totalsY;
 
   // --- 5.1 Attached Catalogs Section (Phase D) ---
   if (quote.catalogosIncluidosIds && quote.catalogosIncluidosIds.length > 0) {

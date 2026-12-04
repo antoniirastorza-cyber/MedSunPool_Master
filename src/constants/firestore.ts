@@ -46,8 +46,11 @@ export const FIRESTORE_COLLECTIONS = {
   CLIMATIZACION: 'climatizacion_sistemas',
   CLIMATIZACION_COMPONENTES: 'climatizacion_componentes_auxiliares',
   CONFIGURACION_CLIMATIZACION: 'configuracion_climatizacion',
+  // Estructura, Cubiertas, Playas, Jacuzzis y Vaso
   CUBIERTAS: 'cubiertas',
   ESCALERAS: 'escaleras',
+  PLAYAS: 'playas',
+  JACUZZIS: 'jacuzzis',
   SISTEMAS_LIMPIEZA: 'sistemas_limpieza',
   // Limpieza y Robots
   LIMPIEZA_SISTEMAS_TRADICIONALES: 'limpieza_sistemas_tradicionales',
