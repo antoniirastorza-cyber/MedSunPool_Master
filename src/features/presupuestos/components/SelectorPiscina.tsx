@@ -218,6 +218,10 @@ const SelectorPiscina: React.FC = () => {
                 forma: currentPresupuesto.piscina?.forma,
                 dimensiones: dims,
               }}
+              recubrimiento={currentPresupuesto.recubrimiento}
+              impermeabilizacion={currentPresupuesto.impermeabilizacion}
+              coronacion={currentPresupuesto.coronacion}
+              escalera={currentPresupuesto.escalera}
               onSave={handleConfigSave}
             />
           </div>
@@ -230,6 +234,10 @@ const SelectorPiscina: React.FC = () => {
                 forma: currentPresupuesto.piscina?.forma,
                 dimensiones: dims,
               }}
+              recubrimiento={currentPresupuesto.recubrimiento}
+              impermeabilizacion={currentPresupuesto.impermeabilizacion}
+              coronacion={currentPresupuesto.coronacion}
+              escalera={currentPresupuesto.escalera}
               onSave={handleConfigSave}
             />
           </div>

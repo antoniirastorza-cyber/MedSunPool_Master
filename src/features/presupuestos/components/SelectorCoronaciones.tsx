@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import Pool3DUnifiedViewer from '../../../components/visualization/Pool3DUnifiedViewer';
 import { usePresupuestos } from '../context/PresupuestosContext';
 import { getCoronaciones } from '../../../services/materialesService';
 import { Material } from '../types/presupuestos';
@@ -40,9 +41,23 @@ const SelectorCoronaciones: React.FC = () => {
   return (
     <div className="max-w-6xl mx-auto">
       <h2 className="text-2xl font-bold text-gray-800 mb-2 text-center">Borde / Coronación</h2>
-      <p className="text-gray-500 text-center mb-8">
+      <p className="text-gray-500 text-center mb-6">
         Calculado sobre <strong>{perimetro} m lineales</strong> de perímetro.
       </p>
+
+      {currentPresupuesto.piscina && (
+        <div className="h-[250px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-slate-50 mb-8">
+          <Pool3DUnifiedViewer
+            shape={currentPresupuesto.piscina.forma}
+            dims={currentPresupuesto.piscina.dimensiones}
+            recubrimiento={currentPresupuesto.recubrimiento}
+            impermeabilizacion={currentPresupuesto.impermeabilizacion}
+            coronacion={currentPresupuesto.coronacion}
+            escalera={currentPresupuesto.escalera}
+            compact
+          />
+        </div>
+      )}
 
       {loading ? (
         <div className="text-center py-12">

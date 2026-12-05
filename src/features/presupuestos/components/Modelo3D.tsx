@@ -1,31 +1,54 @@
-import React from 'react';
+import React, { useState } from 'react';
+import Pool3DUnifiedViewer from '../../../components/visualization/Pool3DUnifiedViewer';
 import { usePresupuestos } from '../context/PresupuestosContext';
 
 const Modelo3D: React.FC = () => {
   const { currentPresupuesto } = usePresupuestos();
-  const dims = currentPresupuesto.piscina?.dimensiones;
+  const [lastCapture, setLastCapture] = useState<string | null>(null);
+
+  const piscina = currentPresupuesto.piscina;
+  const shape = piscina?.forma || 'rectangular';
+  const dims = piscina?.dimensiones || {
+    largo: 8,
+    ancho: 4,
+    profundidadMin: 1.2,
+    profundidadMax: 1.6,
+    profundidadMedia: 1.4,
+  };
 
   return (
-    <div className="w-full h-full bg-gray-900 rounded-xl overflow-hidden relative flex flex-col items-center justify-center text-white">
-      {/* Placeholder Gráfico 3D */}
-      <div className="absolute inset-0 opacity-20 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-blue-500 via-gray-900 to-black"></div>
+    <div className="w-full h-full flex flex-col relative bg-slate-950">
+      <div className="flex-1 min-h-[420px] relative">
+        <Pool3DUnifiedViewer
+          shape={shape}
+          dims={dims}
+          recubrimiento={currentPresupuesto.recubrimiento}
+          impermeabilizacion={currentPresupuesto.impermeabilizacion}
+          coronacion={currentPresupuesto.coronacion}
+          escalera={currentPresupuesto.escalera}
+          onCapture={setLastCapture}
+        />
+      </div>
 
-      <div className="z-10 text-center p-8">
-        <span className="text-6xl mb-4 block">🧊</span>
-        <h3 className="text-2xl font-bold mb-2">Visor 3D Interactivo</h3>
-        <p className="text-gray-400 max-w-md mx-auto">
-          Aquí se renderizará el modelo Three.js de la piscina de {dims?.largo}x{dims?.ancho}m.
-        </p>
-        <div className="mt-6 flex justify-center gap-4">
-          <button className="px-4 py-2 bg-gray-800 rounded hover:bg-gray-700">⟳ Rotar</button>
-          <button className="px-4 py-2 bg-gray-800 rounded hover:bg-gray-700">🔍 Zoom</button>
+      {lastCapture && (
+        <div className="absolute top-3 right-3 z-20 bg-white/95 backdrop-blur rounded-xl shadow-lg border border-slate-200 p-2 flex items-center gap-2">
+          <img
+            src={lastCapture}
+            alt="Captura 3D"
+            className="w-14 h-10 object-cover rounded border border-slate-200"
+          />
+          <div className="text-[11px] leading-tight pr-1">
+            <p className="font-bold text-slate-800">Vista capturada</p>
+            <button
+              type="button"
+              onClick={() => setLastCapture(null)}
+              className="text-blue-600 hover:underline font-medium"
+            >
+              Ocultar
+            </button>
+          </div>
         </div>
-      </div>
-
-      {/* Info Overlay */}
-      <div className="absolute bottom-4 left-4 bg-black/50 p-2 rounded text-xs backdrop-blur-sm">
-        W: {dims?.ancho}m | L: {dims?.largo}m | D: {dims?.profundidadMedia}m
-      </div>
+      )}
     </div>
   );
 };

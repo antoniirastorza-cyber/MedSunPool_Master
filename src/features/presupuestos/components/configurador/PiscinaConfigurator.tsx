@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Activity, Circle, Columns, Layers, Magnet, MousePointer2, Square, Triangle, Zap, Droplets, RotateCcw } from 'lucide-react';
 import Pool2DBlueprint from '../../../../components/visualization/Pool2DBlueprint';
 import Pool3DViewer from '../../../../components/visualization/Pool3DViewerFinal';
-import { Piscina } from '../../types/presupuestos';
+import { Piscina, Escalera, ImpermeabilizacionSeleccion, Material } from '../../types/presupuestos';
 import { FIELD_METADATA, PoolDimensions, PoolShapeType, SHAPE_FIELDS } from '../scene/types';
 import {
   calculateSurface,
@@ -15,9 +15,20 @@ import { normalizePoolDimensions } from '../../utils/presupuestoAdapter';
 interface PiscinaConfiguratorProps {
   initialData?: Partial<Piscina>;
   onSave: (piscina: Piscina) => void;
+  recubrimiento?: Material | null;
+  impermeabilizacion?: ImpermeabilizacionSeleccion | null;
+  coronacion?: Material | null;
+  escalera?: Escalera | null;
 }
 
-const PiscinaConfigurator: React.FC<PiscinaConfiguratorProps> = ({ initialData, onSave }) => {
+const PiscinaConfigurator: React.FC<PiscinaConfiguratorProps> = ({
+  initialData,
+  onSave,
+  recubrimiento,
+  impermeabilizacion,
+  coronacion,
+  escalera,
+}) => {
   const [shape, setShape] = useState<PoolShapeType>((initialData?.forma as PoolShapeType) || 'rectangular');
   const [dims, setDims] = useState<PoolDimensions>({
     largo: 8, ancho: 4, profundidad_minima: 1.2, profundidad_maxima: 1.6,
@@ -105,8 +116,18 @@ const PiscinaConfigurator: React.FC<PiscinaConfiguratorProps> = ({ initialData, 
                     <label className="text-xs font-bold text-gray-600 uppercase tracking-wide flex items-center gap-1">{meta.icon} {meta.label}</label>
                     <span className="text-xs text-gray-400 font-mono">{meta.unit}</span>
                   </div>
-                  <input type="number" min={meta.min} max={meta.max} step={0.1} value={dims[fieldKey] || meta.min}
-                    onChange={e => setDims({ ...dims, [fieldKey]: parseFloat(e.target.value) })}
+                  <input
+                    type="number"
+                    min={meta.min}
+                    max={meta.max}
+                    step={0.1}
+                    value={Number.isFinite(dims[fieldKey]) ? dims[fieldKey] : meta.min}
+                    onChange={e => {
+                      const val = parseFloat(e.target.value);
+                      if (Number.isFinite(val)) {
+                        setDims({ ...dims, [fieldKey]: val });
+                      }
+                    }}
                     className="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 transition-all font-mono text-right"
                   />
                   <p className="text-[10px] text-gray-400 mt-1 pl-1">{meta.description}</p>
@@ -115,16 +136,42 @@ const PiscinaConfigurator: React.FC<PiscinaConfiguratorProps> = ({ initialData, 
             })}
             <div className="pt-4 mt-4 border-t border-gray-100">
                <label className="text-xs font-bold text-gray-600 uppercase mb-3 block">Profundidad</label>
-               <div className="grid grid-cols-2 gap-4">
-                 <div>
-                    <label className="text-[10px] text-gray-500 mb-1 block">Mínima</label>
-                    <input type="number" step="0.1" value={dims.profundidad_minima} onChange={e => setDims({ ...dims, profundidad_minima: parseFloat(e.target.value) })} className="w-full p-2 border rounded-lg text-right font-mono" />
+                 <div className="grid grid-cols-2 gap-4">
+                   <div>
+                      <label className="text-[10px] text-gray-500 mb-1 block">Mínima</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0.4}
+                        max={4}
+                        value={Number.isFinite(dims.profundidad_minima) ? dims.profundidad_minima : 1.2}
+                        onChange={e => {
+                          const val = parseFloat(e.target.value);
+                          if (Number.isFinite(val)) {
+                            setDims({ ...dims, profundidad_minima: val, profundidadMin: val });
+                          }
+                        }}
+                        className="w-full p-2 border rounded-lg text-right font-mono"
+                      />
+                   </div>
+                   <div>
+                      <label className="text-[10px] text-gray-500 mb-1 block">Máxima</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0.4}
+                        max={4}
+                        value={Number.isFinite(dims.profundidad_maxima) ? dims.profundidad_maxima : 1.6}
+                        onChange={e => {
+                          const val = parseFloat(e.target.value);
+                          if (Number.isFinite(val)) {
+                            setDims({ ...dims, profundidad_maxima: val, profundidadMax: val });
+                          }
+                        }}
+                        className="w-full p-2 border rounded-lg text-right font-mono"
+                      />
+                   </div>
                  </div>
-                 <div>
-                    <label className="text-[10px] text-gray-500 mb-1 block">Máxima</label>
-                    <input type="number" step="0.1" value={dims.profundidad_maxima} onChange={e => setDims({ ...dims, profundidad_maxima: parseFloat(e.target.value) })} className="w-full p-2 border rounded-lg text-right font-mono" />
-                 </div>
-               </div>
             </div>
           </div>
           <button onClick={handleConfirm} className="w-full mt-8 bg-navy hover:bg-blue-900 text-white py-4 rounded-xl font-bold shadow-lg transition-all flex items-center justify-center gap-2">
@@ -135,8 +182,14 @@ const PiscinaConfigurator: React.FC<PiscinaConfiguratorProps> = ({ initialData, 
 
       <div className="w-full lg:w-2/3 flex flex-col gap-4 h-full">
         <div className="flex-grow bg-gray-100 rounded-2xl overflow-hidden shadow-inner border border-gray-200 relative min-h-[400px]">
-           <div className="absolute top-4 left-4 bg-white/90 px-4 py-1.5 rounded-full text-xs font-bold text-navy shadow-sm z-10 border border-gray-100">Vista 3D Interactiva</div>
-           <Pool3DViewer shape={shape} dims={dims} />
+           <Pool3DViewer
+             shape={shape}
+             dims={dims}
+             recubrimiento={recubrimiento}
+             impermeabilizacion={impermeabilizacion}
+             coronacion={coronacion}
+             escalera={escalera}
+           />
         </div>
         <div className="h-[280px] flex gap-4 shrink-0">
           <div className="w-1/2 bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden flex flex-col relative">

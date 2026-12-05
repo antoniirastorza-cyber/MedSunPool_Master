@@ -7,7 +7,7 @@ import {
   LayoutGrid
 } from 'lucide-react';
 import { PoolDimensions, PoolShapeType, PoolSceneData } from '../scene/types';
-import { Piscina } from '../../types/presupuestos';
+import { Piscina, Escalera, ImpermeabilizacionSeleccion, Material } from '../../types/presupuestos';
 import PoolEditor2D from '../scene/2d/PoolEditor2D';
 import PoolViewer3D from '../scene/3d/PoolViewer3D';
 import ShapeSelector from './ShapeSelector';
@@ -23,6 +23,10 @@ import { normalizePoolDimensions } from '../../utils/presupuestoAdapter';
 interface ConfiguradorProProps {
   initialData?: Partial<Piscina>;
   onSave: (piscina: Piscina) => void;
+  recubrimiento?: Material | null;
+  impermeabilizacion?: ImpermeabilizacionSeleccion | null;
+  coronacion?: Material | null;
+  escalera?: Escalera | null;
 }
 
 const PRESETS = [
@@ -32,7 +36,14 @@ const PRESETS = [
   { label: 'Circular 4m', shape: 'circular', dims: { diametro: 4 } },
 ];
 
-const ConfiguradorPro: React.FC<ConfiguradorProProps> = ({ initialData, onSave }) => {
+const ConfiguradorPro: React.FC<ConfiguradorProProps> = ({
+  initialData,
+  onSave,
+  recubrimiento,
+  impermeabilizacion,
+  coronacion,
+  escalera,
+}) => {
   const [shape, setShape] = useState<PoolShapeType>((initialData?.forma as PoolShapeType) || 'rectangular');
   const [dims, setDims] = useState<PoolDimensions>({
     largo: initialData?.dimensiones?.largo || 8,
@@ -144,7 +155,14 @@ const ConfiguradorPro: React.FC<ConfiguradorProProps> = ({ initialData, onSave }
 
         <div className="flex-1 flex flex-col bg-slate-100/50 p-4 relative overflow-hidden">
           <div className="flex-1 bg-white rounded-3xl shadow-2xl border border-white relative overflow-hidden">
-            <PoolViewer3D data={sceneData} showWater={true} />
+            <PoolViewer3D
+              data={sceneData}
+              showWater={true}
+              recubrimiento={recubrimiento}
+              impermeabilizacion={impermeabilizacion}
+              coronacion={coronacion}
+              escalera={escalera}
+            />
             
             {/* Minimapa 2D posicionado de forma más segura e integrada */}
             <div className="absolute bottom-6 left-6 w-72 h-52 bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl border border-white/50 overflow-hidden z-10 transition-all hover:w-80 hover:h-60">

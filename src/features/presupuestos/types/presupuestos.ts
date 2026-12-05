@@ -1,4 +1,5 @@
 import { LineaDetallePresupuesto, PoolShapeType } from '../../../types';
+import { StairParams } from '../../../types/stairs';
 
 export type TipoPiscina = 'estandar' | 'personalizada';
 export type FormaPiscina =
@@ -46,6 +47,7 @@ export interface Escalera {
   peldaños?: number;
   ancho?: number;
   precio?: number;
+  parametros?: StairParams;
 }
 
 export type TipoCubierta =

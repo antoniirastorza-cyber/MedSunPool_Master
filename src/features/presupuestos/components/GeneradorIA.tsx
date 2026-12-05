@@ -38,7 +38,7 @@ const GeneradorIA: React.FC = () => {
         </div>
 
         {/* Canvas Area */}
-        <div className="h-[500px] bg-black relative">
+        <div className="h-[560px] bg-black relative">
           {activeTab === '3d' && <Modelo3D />}
 
           {activeTab === 'image' && (

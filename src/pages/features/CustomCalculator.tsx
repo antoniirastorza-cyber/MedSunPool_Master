@@ -160,6 +160,14 @@ const CustomCalculator: React.FC = () => {
     [catalogItems]
   );
   const copings = useMemo(() => catalogItems.filter(i => i.tipo === 'coronacion'), [catalogItems]);
+  const selectedCoatingItem = useMemo(
+    () => coatings.find(c => c.id === selectedIds.recubrimiento),
+    [coatings, selectedIds.recubrimiento]
+  );
+  const selectedCopingItem = useMemo(
+    () => copings.find(c => c.id === selectedIds.coronacion),
+    [copings, selectedIds.coronacion]
+  );
   const extrasList = useMemo(
     () =>
       catalogItems.filter(
@@ -616,10 +624,34 @@ const CustomCalculator: React.FC = () => {
 
         {/* CENTER: 3D VISUALIZER */}
         <div className="hidden md:block md:w-1/3 lg:w-1/2 bg-gray-200 relative">
-          <div className="absolute top-4 left-4 z-10 bg-white/80 backdrop-blur px-3 py-1 rounded-full text-xs font-bold shadow text-navy">
-            Vista 3D Interactiva
-          </div>
-          <Pool3DViewer shape={shape as any} dims={dims} />
+          <Pool3DViewer
+            shape={shape}
+            dims={dims}
+            textureUrl={selectedCoatingItem?.imagenUrl}
+            copingUrl={selectedCopingItem?.imagenUrl}
+            recubrimiento={
+              selectedCoatingItem
+                ? {
+                    id: selectedCoatingItem.id,
+                    nombre: selectedCoatingItem.nombre,
+                    tipo: selectedCoatingItem.nombre,
+                    precio: selectedCoatingItem.precio,
+                    imagenUrl: selectedCoatingItem.imagenUrl,
+                  }
+                : null
+            }
+            coronacion={
+              selectedCopingItem
+                ? {
+                    id: selectedCopingItem.id,
+                    nombre: selectedCopingItem.nombre,
+                    tipo: selectedCopingItem.nombre,
+                    precio: selectedCopingItem.precio,
+                    imagenUrl: selectedCopingItem.imagenUrl,
+                  }
+                : null
+            }
+          />
         </div>
 
         {/* RIGHT: 2D BLUEPRINT & STATS */}

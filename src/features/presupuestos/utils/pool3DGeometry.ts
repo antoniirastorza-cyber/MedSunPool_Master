@@ -1,0 +1,744 @@
+import * as THREE from 'three';
+import { PoolDimensions, PoolShapeType } from '../components/scene/types';
+
+export interface SanitizedPoolDims3D {
+  largo: number;
+  ancho: number;
+  profMin: number;
+  profMax: number;
+  tipoFondo: 'plano' | 'pendiente';
+  lado: number;
+  diametro: number;
+  base: number;
+  altura: number;
+  largo1: number;
+  ancho1: number;
+  largo2: number;
+  ancho2: number;
+  largo_total: number;
+  ancho_externo: number;
+  ancho_interno: number;
+  altura_brazos: number;
+  radio_esquinas: number;
+  variante_triangulo: 'isosceles' | 'rectangulo' | 'escaleno';
+}
+
+export interface PoolBounds2D {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  width: number;
+  height: number;
+}
+
+export interface CenteredPoolContour {
+  shapeName: PoolShapeType;
+  shape: THREE.Shape;
+  contour: THREE.Vector2[];
+  bounds: PoolBounds2D;
+}
+
+export interface Pool3DGeometries {
+  contourData: CenteredPoolContour;
+  dims: SanitizedPoolDims3D;
+  floorGeo: THREE.BufferGeometry;
+  innerWallsGeo: THREE.BufferGeometry;
+  outerShellGeo: THREE.BufferGeometry;
+  copingGeo: THREE.BufferGeometry;
+  waterSurfaceGeo: THREE.BufferGeometry;
+  waterVolumeGeo: THREE.BufferGeometry;
+}
+
+const posNum = (val: unknown, fallback: number, min = 0.2, max = 50): number => {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.min(max, Math.max(min, n));
+};
+
+export function normalizePoolShapeName(shape?: string): PoolShapeType {
+  const raw = (shape || 'rectangular').toLowerCase().trim();
+  const aliasMap: Record<string, PoolShapeType> = {
+    l: 'l_shape',
+    l_shape: 'l_shape',
+    u: 'u_shape',
+    u_shape: 'u_shape',
+    t: 'forma_t',
+    forma_t: 'forma_t',
+    circulo: 'circular',
+    circular: 'circular',
+    riñon: 'rinon',
+    rinon: 'rinon',
+    rectangular: 'rectangular',
+    cuadrada: 'cuadrada',
+    ovalada: 'ovalada',
+    triangulo: 'triangulo',
+    romana: 'romana',
+    grecian: 'grecian',
+    teardrop: 'teardrop',
+    yin_yang: 'yin_yang',
+    eight: 'eight',
+  };
+  return aliasMap[raw] || 'rectangular';
+}
+
+export function sanitizePoolDims3D(dims?: Partial<PoolDimensions> | null): SanitizedPoolDims3D {
+  const d = dims || {};
+  const largo = posNum(d.largo, 8, 1.5, 40);
+  const ancho = posNum(d.ancho, 4, 1.5, 25);
+
+  const rawMin = d.profundidadMin ?? d.profundidad_minima ?? d.profundidadMedia ?? 1.2;
+  const rawMax = d.profundidadMax ?? d.profundidad_maxima ?? d.profundidadMedia ?? rawMin;
+
+  let profMin = posNum(rawMin, 1.2, 0.4, 4.0);
+  let profMax = posNum(rawMax, 1.6, 0.4, 4.0);
+  if (profMin > profMax) {
+    [profMin, profMax] = [profMax, profMin];
+  }
+
+  const tipoFondo: 'plano' | 'pendiente' =
+    d.tipoFondo === 'plano' && Math.abs(profMax - profMin) < 0.005
+      ? 'plano'
+      : Math.abs(profMax - profMin) >= 0.005
+        ? 'pendiente'
+        : 'plano';
+
+  const anchoExterno = posNum(d.ancho_externo, 6, 2.5, 25);
+  const anchoInterno = Math.min(anchoExterno - 0.8, posNum(d.ancho_interno, Math.min(3, anchoExterno * 0.5), 0.6, 20));
+  const largoTotal = posNum(d.largo_total, Math.max(largo, 8), 2.5, 40);
+  const alturaBrazos = Math.min(largoTotal - 0.8, posNum(d.altura_brazos, Math.min(5, largoTotal * 0.6), 0.8, 35));
+
+  const varianteRaw = d.variante_triangulo;
+  const variante_triangulo: 'isosceles' | 'rectangulo' | 'escaleno' =
+    varianteRaw === 'rectangulo' || varianteRaw === 'escaleno' ? varianteRaw : 'isosceles';
+
+  return {
+    largo,
+    ancho,
+    profMin,
+    profMax,
+    tipoFondo,
+    lado: posNum(d.lado, Math.min(largo, ancho) || 5, 1.5, 30),
+    diametro: posNum(d.diametro, Math.min(largo, ancho) || 4, 1.5, 25),
+    base: posNum(d.base, largo || 6, 1.5, 35),
+    altura: posNum(d.altura, ancho || 4, 1.5, 25),
+    largo1: posNum(d.largo1, largo || 8, 2, 35),
+    ancho1: posNum(d.ancho1, ancho || 4, 1.5, 25),
+    largo2: posNum(d.largo2, 4, 1, 25),
+    ancho2: posNum(d.ancho2, 3, 1, 20),
+    largo_total: largoTotal,
+    ancho_externo: anchoExterno,
+    ancho_interno: Math.max(0.6, anchoInterno),
+    altura_brazos: Math.max(0.8, alturaBrazos),
+    radio_esquinas: Math.min(Math.min(largo, ancho) * 0.35, posNum(d.radio_esquinas, 0.8, 0.1, 4)),
+    variante_triangulo,
+  };
+}
+
+/**
+ * Calcula la profundidad del fondo en un punto X dentro del rango [minX, maxX].
+ * Convención: extremo somero en minX (-profMin) y extremo profundo en maxX (-profMax).
+ */
+export function getFloorDepthAtX(
+  x: number,
+  minX: number,
+  maxX: number,
+  profMin: number,
+  profMax: number
+): number {
+  if (!Number.isFinite(profMin) || !Number.isFinite(profMax)) return 1.5;
+  const diff = Math.abs(profMax - profMin);
+  const span = maxX - minX;
+  if (diff < 0.005 || span <= 1e-4) {
+    return profMax;
+  }
+  const t = Math.min(1, Math.max(0, (x - minX) / span));
+  return profMin + t * (profMax - profMin);
+}
+
+function buildRawThreeShape(shapeName: PoolShapeType, d: SanitizedPoolDims3D): THREE.Shape {
+  const s = new THREE.Shape();
+  const L = d.largo;
+  const W = d.ancho;
+
+  switch (shapeName) {
+    case 'cuadrada': {
+      const side = d.lado;
+      s.moveTo(0, 0);
+      s.lineTo(side, 0);
+      s.lineTo(side, side);
+      s.lineTo(0, side);
+      s.closePath();
+      break;
+    }
+    case 'rectangular': {
+      s.moveTo(0, 0);
+      s.lineTo(L, 0);
+      s.lineTo(L, W);
+      s.lineTo(0, W);
+      s.closePath();
+      break;
+    }
+    case 'circular': {
+      const r = d.diametro / 2;
+      s.absarc(r, r, r, 0, Math.PI * 2, false);
+      break;
+    }
+    case 'ovalada': {
+      s.absellipse(L / 2, W / 2, L / 2, W / 2, 0, Math.PI * 2, false, 0);
+      break;
+    }
+    case 'triangulo': {
+      const b = d.base;
+      const h = d.altura;
+      if (d.variante_triangulo === 'rectangulo') {
+        s.moveTo(0, 0);
+        s.lineTo(b, 0);
+        s.lineTo(0, h);
+        s.closePath();
+      } else if (d.variante_triangulo === 'escaleno') {
+        s.moveTo(0, 0);
+        s.lineTo(b, 0);
+        s.lineTo(b * 0.72, h);
+        s.closePath();
+      } else {
+        s.moveTo(0, 0);
+        s.lineTo(b, 0);
+        s.lineTo(b / 2, h);
+        s.closePath();
+      }
+      break;
+    }
+    case 'l_shape': {
+      const l1 = d.largo1;
+      const a1 = d.ancho1;
+      const l2 = d.largo2;
+      const a2 = Math.min(d.ancho2, l1 - 0.8);
+      s.moveTo(0, 0);
+      s.lineTo(l1, 0);
+      s.lineTo(l1, a1);
+      s.lineTo(l1 - a2, a1);
+      s.lineTo(l1 - a2, a1 + l2);
+      s.lineTo(0, a1 + l2);
+      s.closePath();
+      break;
+    }
+    case 'forma_t': {
+      const l1 = d.largo1;
+      const a1 = d.ancho1;
+      const l2 = d.largo2;
+      const a2 = Math.min(d.ancho2, l1 - 0.8);
+      const offX = (l1 - a2) / 2;
+      s.moveTo(0, 0);
+      s.lineTo(l1, 0);
+      s.lineTo(l1, a1);
+      s.lineTo(l1 - offX, a1);
+      s.lineTo(l1 - offX, a1 + l2);
+      s.lineTo(offX, a1 + l2);
+      s.lineTo(offX, a1);
+      s.lineTo(0, a1);
+      s.closePath();
+      break;
+    }
+    case 'u_shape': {
+      const wEx = d.ancho_externo;
+      const wIn = d.ancho_interno;
+      const lTot = d.largo_total;
+      const armH = d.altura_brazos;
+      const sideW = (wEx - wIn) / 2;
+      s.moveTo(0, 0);
+      s.lineTo(wEx, 0);
+      s.lineTo(wEx, lTot);
+      s.lineTo(wEx - sideW, lTot);
+      s.lineTo(wEx - sideW, lTot - armH);
+      s.lineTo(sideW, lTot - armH);
+      s.lineTo(sideW, lTot);
+      s.lineTo(0, lTot);
+      s.closePath();
+      break;
+    }
+    case 'rinon': {
+      s.moveTo(0, W / 2);
+      s.bezierCurveTo(0, -W * 0.25, L, -W * 0.15, L, W / 2);
+      s.bezierCurveTo(L, W * 1.15, 0, W * 1.25, 0, W / 2);
+      break;
+    }
+    case 'romana': {
+      const r = W / 2;
+      const straightLen = Math.max(0.5, L - r);
+      s.moveTo(0, 0);
+      s.lineTo(straightLen, 0);
+      s.absarc(straightLen, r, r, -Math.PI / 2, Math.PI / 2, false);
+      s.lineTo(0, W);
+      s.closePath();
+      break;
+    }
+    case 'grecian': {
+      const c = d.radio_esquinas;
+      s.moveTo(c, 0);
+      s.lineTo(L - c, 0);
+      s.lineTo(L, c);
+      s.lineTo(L, W - c);
+      s.lineTo(L - c, W);
+      s.lineTo(c, W);
+      s.lineTo(0, W - c);
+      s.lineTo(0, c);
+      s.closePath();
+      break;
+    }
+    case 'teardrop': {
+      const r = W / 2;
+      const cx = Math.max(r + 0.5, L - r);
+      s.moveTo(cx, 0);
+      s.bezierCurveTo(-L * 0.18, 0, -L * 0.18, W, cx, W);
+      s.absarc(cx, r, r, Math.PI / 2, -Math.PI / 2, true);
+      break;
+    }
+    case 'yin_yang': {
+      const r = d.diametro / 2;
+      s.absarc(r, r, r, Math.PI / 2, -Math.PI / 2, false);
+      s.absarc(r, r / 2, r / 2, -Math.PI / 2, Math.PI / 2, false);
+      s.absarc(r, (3 * r) / 2, r / 2, -Math.PI / 2, Math.PI / 2, true);
+      break;
+    }
+    case 'eight': {
+      const r = Math.min(W / 2, L * 0.36);
+      const centerX1 = r;
+      const centerX2 = Math.max(centerX1 + 0.6, L - r);
+      const waistHalf = r * 0.52;
+      s.moveTo(centerX1, 0);
+      s.absarc(centerX1, r, r, Math.PI / 2, (3 * Math.PI) / 2, false);
+      s.quadraticCurveTo((centerX1 + centerX2) / 2, r - waistHalf, centerX2, 0);
+      s.absarc(centerX2, r, r, -Math.PI / 2, Math.PI / 2, false);
+      s.quadraticCurveTo((centerX1 + centerX2) / 2, r + waistHalf, centerX1, 2 * r);
+      break;
+    }
+    default: {
+      s.moveTo(0, 0);
+      s.lineTo(L, 0);
+      s.lineTo(L, W);
+      s.lineTo(0, W);
+      s.closePath();
+      break;
+    }
+  }
+
+  return s;
+}
+
+function cleanClosedContour(points: THREE.Vector2[]): THREE.Vector2[] {
+  const deduped: THREE.Vector2[] = [];
+  for (const p of points) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    const prev = deduped[deduped.length - 1];
+    if (!prev || prev.distanceToSquared(p) > 1e-6) {
+      deduped.push(p.clone());
+    }
+  }
+  if (deduped.length > 2 && deduped[0].distanceToSquared(deduped[deduped.length - 1]) < 1e-5) {
+    deduped.pop();
+  }
+  if (deduped.length < 3) {
+    return [
+      new THREE.Vector2(-4, -2),
+      new THREE.Vector2(4, -2),
+      new THREE.Vector2(4, 2),
+      new THREE.Vector2(-4, 2),
+    ];
+  }
+  // THREE.ShapeUtils.isClockWise returns true when polygon is CW
+  if (THREE.ShapeUtils.isClockWise(deduped)) {
+    deduped.reverse();
+  }
+  return deduped;
+}
+
+export function createCenteredPoolContour(
+  shapeInput?: string,
+  dimsInput?: Partial<PoolDimensions> | null
+): CenteredPoolContour {
+  const shapeName = normalizePoolShapeName(shapeInput);
+  const d = sanitizePoolDims3D(dimsInput);
+  const rawShape = buildRawThreeShape(shapeName, d);
+
+  const curveDivisions =
+    shapeName === 'rectangular' ||
+    shapeName === 'cuadrada' ||
+    shapeName === 'triangulo' ||
+    shapeName === 'l_shape' ||
+    shapeName === 'forma_t' ||
+    shapeName === 'u_shape' ||
+    shapeName === 'grecian'
+      ? 1
+      : 28;
+
+  const sampled = cleanClosedContour(rawShape.getPoints(curveDivisions));
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of sampled) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const centeredContour = sampled.map(p => new THREE.Vector2(p.x - cx, p.y - cy));
+
+  const centeredShape = new THREE.Shape();
+  centeredShape.moveTo(centeredContour[0].x, centeredContour[0].y);
+  for (let i = 1; i < centeredContour.length; i++) {
+    centeredShape.lineTo(centeredContour[i].x, centeredContour[i].y);
+  }
+  centeredShape.closePath();
+
+  const bounds: PoolBounds2D = {
+    minX: minX - cx,
+    maxX: maxX - cx,
+    minY: minY - cy,
+    maxY: maxY - cy,
+    width: Math.max(0.5, maxX - minX),
+    height: Math.max(0.5, maxY - minY),
+  };
+
+  return {
+    shapeName,
+    shape: centeredShape,
+    contour: centeredContour,
+    bounds,
+  };
+}
+
+function segmentsIntersect(
+  a1: THREE.Vector2,
+  a2: THREE.Vector2,
+  b1: THREE.Vector2,
+  b2: THREE.Vector2
+): boolean {
+  const ccw = (p1: THREE.Vector2, p2: THREE.Vector2, p3: THREE.Vector2) =>
+    (p3.y - p1.y) * (p2.x - p1.x) > (p2.y - p1.y) * (p3.x - p1.x);
+  return ccw(a1, b1, b2) !== ccw(a2, b1, b2) && ccw(a1, a2, b1) !== ccw(a1, a2, b2);
+}
+
+function hasSelfIntersection(pts: THREE.Vector2[]): boolean {
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const a1 = pts[i];
+    const a2 = pts[(i + 1) % n];
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const b1 = pts[j];
+      const b2 = pts[(j + 1) % n];
+      if (segmentsIntersect(a1, a2, b1, b2)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Desplaza un contorno CCW hacia el exterior (`distance > 0`) o interior (`distance < 0`).
+ * Limita el miter y reduce la distancia automáticamente si hay auto-intersección.
+ */
+export function offsetContour2D(contourCCW: THREE.Vector2[], distance: number): THREE.Vector2[] {
+  const n = contourCCW.length;
+  if (n < 3) return contourCCW.map(p => p.clone());
+
+  const computeOffset = (dist: number): THREE.Vector2[] => {
+    const out: THREE.Vector2[] = [];
+    for (let i = 0; i < n; i++) {
+      const pPrev = contourCCW[(i - 1 + n) % n];
+      const pCurr = contourCCW[i];
+      const pNext = contourCCW[(i + 1) % n];
+
+      const e1 = new THREE.Vector2().subVectors(pCurr, pPrev);
+      const e2 = new THREE.Vector2().subVectors(pNext, pCurr);
+
+      if (e1.lengthSq() < 1e-10) e1.copy(e2);
+      if (e2.lengthSq() < 1e-10) e2.copy(e1);
+
+      e1.normalize();
+      e2.normalize();
+
+      // Para contorno CCW, el exterior queda a la derecha: (e.y, -e.x)
+      const n1 = new THREE.Vector2(e1.y, -e1.x);
+      const n2 = new THREE.Vector2(e2.y, -e2.x);
+
+      const bisector = new THREE.Vector2().addVectors(n1, n2);
+      if (bisector.lengthSq() < 1e-8) {
+        out.push(pCurr.clone().addScaledVector(n2, dist));
+        continue;
+      }
+      bisector.normalize();
+
+      const cosHalf = Math.max(0.45, bisector.dot(n2));
+      const miterLen = Math.min(Math.abs(dist) * 1.85, Math.abs(dist) / cosHalf) * Math.sign(dist);
+      out.push(pCurr.clone().addScaledVector(bisector, miterLen));
+    }
+    return out;
+  };
+
+  let candidate = computeOffset(distance);
+  if (hasSelfIntersection(candidate)) {
+    candidate = computeOffset(distance * 0.55);
+  }
+  if (hasSelfIntersection(candidate)) {
+    // Último fallback seguro: escalado radial desde el origen (centro del contorno)
+    const scale = distance >= 0 ? 1.12 : 0.96;
+    candidate = contourCCW.map(p => new THREE.Vector2(p.x * scale, p.y * scale));
+  }
+  return candidate;
+}
+
+function shapeFromContour(pts: THREE.Vector2[]): THREE.Shape {
+  const s = new THREE.Shape();
+  s.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) {
+    s.lineTo(pts[i].x, pts[i].y);
+  }
+  s.closePath();
+  return s;
+}
+
+/**
+ * Construye suelo con pendiente real de profMin (x = minX) a profMax (x = maxX).
+ * Convención 2D->3D: (x2d, y2d) -> (X = x2d, Y = -depth(x2d), Z = -y2d).
+ */
+export function buildSlopedFloorGeometry(
+  contourData: CenteredPoolContour,
+  profMin: number,
+  profMax: number
+): THREE.BufferGeometry {
+  const { shape, bounds } = contourData;
+  const flatGeo = new THREE.ShapeGeometry(shape, 1);
+  const posAttr = flatGeo.getAttribute('position');
+  const uvAttr = flatGeo.getAttribute('uv');
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const x2d = posAttr.getX(i);
+    const y2d = posAttr.getY(i);
+    const depth = getFloorDepthAtX(x2d, bounds.minX, bounds.maxX, profMin, profMax);
+    posAttr.setXYZ(i, x2d, -depth, -y2d);
+    if (uvAttr) {
+      uvAttr.setXY(i, x2d, -y2d);
+    }
+  }
+  posAttr.needsUpdate = true;
+  if (uvAttr) uvAttr.needsUpdate = true;
+
+  // Asegurar que las normales apuntan hacia arriba (+Y)
+  const indexAttr = flatGeo.getIndex();
+  if (indexAttr && indexAttr.count >= 3) {
+    const a = new THREE.Vector3().fromBufferAttribute(posAttr, indexAttr.getX(0));
+    const b = new THREE.Vector3().fromBufferAttribute(posAttr, indexAttr.getX(1));
+    const c = new THREE.Vector3().fromBufferAttribute(posAttr, indexAttr.getX(2));
+    const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+    if (n.y < 0) {
+      const arr = indexAttr.array as Uint16Array | Uint32Array;
+      for (let i = 0; i < arr.length; i += 3) {
+        const tmp = arr[i + 1];
+        arr[i + 1] = arr[i + 2];
+        arr[i + 2] = tmp;
+      }
+      indexAttr.needsUpdate = true;
+    }
+  }
+
+  flatGeo.computeVertexNormals();
+  flatGeo.computeBoundingSphere();
+  return flatGeo;
+}
+
+/**
+ * Construye paredes perimetrales (interiores o exteriores) siguiendo la profundidad variable en X.
+ */
+function buildPerimeterWallsGeometry(
+  contourCCW: THREE.Vector2[],
+  bounds: PoolBounds2D,
+  topY: number,
+  depthFn: (x2d: number) => number,
+  inwardNormals: boolean
+): THREE.BufferGeometry {
+  const n = contourCCW.length;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  let uAccum = 0;
+  for (let i = 0; i < n; i++) {
+    const p0 = contourCCW[i];
+    const p1 = contourCCW[(i + 1) % n];
+    const segLen = p0.distanceTo(p1);
+    const d0 = -depthFn(p0.x);
+    const d1 = -depthFn(p1.x);
+
+    const baseIndex = positions.length / 3;
+    // v0: top-start, v1: bottom-start, v2: bottom-end, v3: top-end
+    positions.push(
+      p0.x, topY, -p0.y,
+      p0.x, d0, -p0.y,
+      p1.x, d1, -p1.y,
+      p1.x, topY, -p1.y
+    );
+
+    const uNext = uAccum + segLen;
+    uvs.push(
+      uAccum, topY,
+      uAccum, d0,
+      uNext, d1,
+      uNext, topY
+    );
+
+    if (inwardNormals) {
+      indices.push(baseIndex, baseIndex + 1, baseIndex + 2);
+      indices.push(baseIndex, baseIndex + 2, baseIndex + 3);
+    } else {
+      indices.push(baseIndex, baseIndex + 2, baseIndex + 1);
+      indices.push(baseIndex, baseIndex + 3, baseIndex + 2);
+    }
+
+    uAccum = uNext;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  void bounds;
+  return geo;
+}
+
+export function buildHollowCopingGeometry(
+  contourData: CenteredPoolContour,
+  copingWidth = 0.35
+): THREE.BufferGeometry {
+  const outerContour = offsetContour2D(contourData.contour, copingWidth);
+  const outerShape = shapeFromContour(outerContour);
+  outerShape.holes.push(contourData.shape);
+
+  const geo = new THREE.ExtrudeGeometry(outerShape, {
+    depth: 0.05,
+    bevelEnabled: true,
+    bevelThickness: 0.01,
+    bevelSize: 0.01,
+    bevelSegments: 2,
+    curveSegments: 1,
+  });
+
+  // Rotar exactamente igual que (x2d, y2d) -> (X=x2d, Y=height, Z=-y2d)
+  geo.rotateX(-Math.PI / 2);
+
+  // Recalcular UVs métricos en plano X-Z para texturizado uniforme en metros
+  const posAttr = geo.getAttribute('position');
+  const uvAttr = geo.getAttribute('uv');
+  if (posAttr && uvAttr) {
+    for (let i = 0; i < posAttr.count; i++) {
+      const vx = posAttr.getX(i);
+      const vy = posAttr.getY(i);
+      const vz = posAttr.getZ(i);
+      uvAttr.setXY(i, vx + vy * 0.25, vz + vy * 0.25);
+    }
+    uvAttr.needsUpdate = true;
+  }
+
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+export function buildWaterSurfaceGeometry(
+  contourData: CenteredPoolContour,
+  waterY = -0.1
+): THREE.BufferGeometry {
+  const geo = new THREE.ShapeGeometry(contourData.shape, 1);
+  const posAttr = geo.getAttribute('position');
+  const uvAttr = geo.getAttribute('uv');
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const x2d = posAttr.getX(i);
+    const y2d = posAttr.getY(i);
+    posAttr.setXYZ(i, x2d, waterY, -y2d);
+    if (uvAttr) uvAttr.setXY(i, x2d * 0.35, -y2d * 0.35);
+  }
+  posAttr.needsUpdate = true;
+  if (uvAttr) uvAttr.needsUpdate = true;
+
+  const indexAttr = geo.getIndex();
+  if (indexAttr && indexAttr.count >= 3) {
+    const a = new THREE.Vector3().fromBufferAttribute(posAttr, indexAttr.getX(0));
+    const b = new THREE.Vector3().fromBufferAttribute(posAttr, indexAttr.getX(1));
+    const c = new THREE.Vector3().fromBufferAttribute(posAttr, indexAttr.getX(2));
+    const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+    if (n.y < 0) {
+      const arr = indexAttr.array as Uint16Array | Uint32Array;
+      for (let i = 0; i < arr.length; i += 3) {
+        const tmp = arr[i + 1];
+        arr[i + 1] = arr[i + 2];
+        arr[i + 2] = tmp;
+      }
+      indexAttr.needsUpdate = true;
+    }
+  }
+
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+export function buildPool3DGeometries(
+  shapeInput?: string,
+  dimsInput?: Partial<PoolDimensions> | null,
+  copingWidth = 0.36
+): Pool3DGeometries {
+  const dims = sanitizePoolDims3D(dimsInput);
+  const contourData = createCenteredPoolContour(shapeInput, dims);
+  const { contour, bounds } = contourData;
+
+  const floorGeo = buildSlopedFloorGeometry(contourData, dims.profMin, dims.profMax);
+
+  const innerWallsGeo = buildPerimeterWallsGeometry(
+    contour,
+    bounds,
+    0,
+    x2d => getFloorDepthAtX(x2d, bounds.minX, bounds.maxX, dims.profMin, dims.profMax),
+    true
+  );
+
+  // Carcasa exterior de hormigón gunitado (visible desde Perfil y vistas inferiores)
+  const outerWallContour = offsetContour2D(contour, 0.22);
+  const outerShellGeo = buildPerimeterWallsGeometry(
+    outerWallContour,
+    bounds,
+    0,
+    x2d => getFloorDepthAtX(x2d, bounds.minX, bounds.maxX, dims.profMin, dims.profMax) + 0.16,
+    false
+  );
+
+  const copingGeo = buildHollowCopingGeometry(contourData, copingWidth);
+  const waterSurfaceGeo = buildWaterSurfaceGeometry(contourData, -0.1);
+
+  const insetContour = offsetContour2D(contour, -0.015);
+  const waterVolumeGeo = buildPerimeterWallsGeometry(
+    insetContour,
+    bounds,
+    -0.1,
+    x2d => Math.max(0.12, getFloorDepthAtX(x2d, bounds.minX, bounds.maxX, dims.profMin, dims.profMax) - 0.015),
+    true
+  );
+
+  return {
+    contourData,
+    dims,
+    floorGeo,
+    innerWallsGeo,
+    outerShellGeo,
+    copingGeo,
+    waterSurfaceGeo,
+    waterVolumeGeo,
+  };
+}

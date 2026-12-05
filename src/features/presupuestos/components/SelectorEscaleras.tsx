@@ -71,6 +71,7 @@ const SelectorEscaleras: React.FC = () => {
           : 0),
       ancho: quoteLine.parametros?.largoEscalones || quoteLine.parametros?.diametro || 0,
       precio: quoteLine.subtotal,
+      parametros: quoteLine.parametros,
     };
     updateEscalera(nuevaEscalera);
 

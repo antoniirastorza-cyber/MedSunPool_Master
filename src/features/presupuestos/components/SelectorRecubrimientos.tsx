@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import Pool3DUnifiedViewer from '../../../components/visualization/Pool3DUnifiedViewer';
 import {
   getImpermeabilizacionesCatalogo,
   sistemaIncluyeMalla,
@@ -134,6 +135,21 @@ const SelectorRecubrimientos: React.FC = () => {
           paredes).
         </p>
       </div>
+
+      {currentPresupuesto.piscina && (
+        <div className="h-[260px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-slate-50">
+          <Pool3DUnifiedViewer
+            shape={currentPresupuesto.piscina.forma}
+            dims={currentPresupuesto.piscina.dimensiones}
+            recubrimiento={currentPresupuesto.recubrimiento}
+            impermeabilizacion={selectedImp}
+            coronacion={currentPresupuesto.coronacion}
+            escalera={currentPresupuesto.escalera}
+            initialShowWater={false}
+            compact
+          />
+        </div>
+      )}
 
       {loading ? (
         <div className="text-center py-12 bg-white rounded-xl border border-gray-100">
