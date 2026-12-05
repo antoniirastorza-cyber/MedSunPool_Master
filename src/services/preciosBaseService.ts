@@ -18,10 +18,18 @@ export const getPreciosBase = async (): Promise<PrecioBaseVaso[]> => {
   try {
     const q = query(collection(db, COLLECTION_NAME), orderBy('rangoMinM3', 'asc'));
     const snapshot = await getDocs(q);
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data(),
-    })) as PrecioBaseVaso[];
+    return snapshot.docs.map(docSnap => {
+      const data = docSnap.data() as Record<string, any>;
+      return {
+        id: docSnap.id,
+        rangoMinM3: Number(data.rangoMinM3 ?? 0),
+        rangoMaxM3: Number(data.rangoMaxM3 ?? 0),
+        precioGunite: Number(data.precioGunite ?? 0),
+        grosorMuro: data.grosorMuro !== undefined ? Number(data.grosorMuro) : undefined,
+        mallas: data.mallas !== undefined ? Number(data.mallas) : undefined,
+        descripcion: data.descripcion ? String(data.descripcion) : undefined,
+      };
+    });
   } catch (error) {
     console.error('Error fetching precios base:', error);
     return [];

@@ -8,10 +8,18 @@ import {
   AnalisisTerreno,
   CalidadPresupuesto,
   ComponentePresupuesto,
+  ExcavacionDetalle,
+  ObraCivilConfig,
   Presupuesto,
   PresupuestoDesglose,
+  VasoEspecificacion,
   VasoTarifaFuente,
 } from '../types/presupuestos';
+import {
+  calcularExcavacion,
+  calcularImpermeabilizacion,
+  FACTORES_TERRENO,
+} from './obraCivilCalculator';
 
 const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -58,7 +66,7 @@ export const calcularCosteVaso = (
   volumen: number,
   preciosBase: PrecioBaseVaso[] = [],
   config?: ConfiguracionGeneral | null
-): { importe: number; fuente: VasoTarifaFuente } => {
+): { importe: number; fuente: VasoTarifaFuente; especificacion?: VasoEspecificacion } => {
   if (superficieVaso <= 0 && volumen <= 0) {
     return { importe: 0, fuente: 'sin_tarifa' };
   }
@@ -70,6 +78,13 @@ export const calcularCosteVaso = (
     return {
       importe: round2(superficieVaso * Number(exactRange.precioGunite)),
       fuente: 'precios_base_vaso',
+      especificacion: {
+        grosorParedesCm: Number(exactRange.grosorMuro || 15),
+        grosorSueloCm: 20,
+        capasMalla: Number(exactRange.mallas || 2),
+        zunchosPerimetrales: 2,
+        descripcion: exactRange.descripcion,
+      },
     };
   }
 
@@ -79,6 +94,12 @@ export const calcularCosteVaso = (
     return {
       importe: round2(superficieVaso * precioM2 + volumen * precioM3),
       fuente: 'config_general',
+      especificacion: {
+        grosorParedesCm: 15,
+        grosorSueloCm: 20,
+        capasMalla: 2,
+        zunchosPerimetrales: 2,
+      },
     };
   }
 
@@ -94,6 +115,13 @@ export const calcularCosteVaso = (
     return {
       importe: round2(superficieVaso * Number(closest.precioGunite)),
       fuente: 'tramo_aproximado',
+      especificacion: {
+        grosorParedesCm: Number(closest.grosorMuro || 15),
+        grosorSueloCm: 20,
+        capasMalla: Number(closest.mallas || 2),
+        zunchosPerimetrales: 2,
+        descripcion: closest.descripcion,
+      },
     };
   }
 
@@ -109,10 +137,24 @@ export const calcularDesglosePresupuesto = (
   const items = presupuesto.items || [];
   const lineasDetalle: LineaDetallePresupuesto[] = [];
 
-  // 1. Vaso, recubrimiento y coronación (solo en flujo de piscina)
+  // Retrocompatibilidad Hito 1: si no se define obraCivil, no añade excavación por defecto pero mantiene vaso activo.
+  const obraCivilEfectiva: ObraCivilConfig = presupuesto.obraCivil ?? {
+    tipoObra: 'nueva',
+    incluirExcavacion: false,
+    incluirVasoEstructura: true,
+    tipoTerreno: 'normal',
+  };
+
+  // 1. Excavación, Vaso/Gunita, Impermeabilización, Recubrimiento y Coronación
+  let excavacion = 0;
+  let excavacionDetalle: ExcavacionDetalle | undefined;
   let vaso = 0;
   let vasoFuente: VasoTarifaFuente = 'sin_tarifa';
+  let vasoEspecificacion: VasoEspecificacion | undefined;
+  let impermeabilizacion = 0;
+  let impermeabilizacionMallaExtra = 0;
   let recubrimiento = 0;
+  let recubrimientoIncluidoEnImpermeabilizacion = false;
   let coronacion = 0;
 
   if (!isProductoSuelto && presupuesto.piscina) {
@@ -120,24 +162,90 @@ export const calcularDesglosePresupuesto = (
     const perimetro = Number(presupuesto.piscina.metrosLineales || 0);
     const volumen = Number(presupuesto.piscina.volumen || 0);
 
-    const vasoCalc = calcularCosteVaso(superficieVaso, volumen, preciosBase, config);
-    vaso = vasoCalc.importe;
-    vasoFuente = vasoCalc.fuente;
-
-    if (vaso > 0) {
-      lineasDetalle.push({
-        concepto: `Vaso y Estructura (${presupuesto.piscina.forma || 'personalizada'})`,
-        tipo: 'VASO',
-        cantidad: superficieVaso > 0 ? round2(superficieVaso) : 1,
-        unidad: superficieVaso > 0 ? 'm²' : 'ud',
-        base: superficieVaso,
-        precioUnitario: superficieVaso > 0 ? round2(vaso / superficieVaso) : vaso,
-        subtotal: vaso,
-        descripcion: `Volumen ${round2(volumen)} m³ (${vasoFuente})`,
-      });
+    // 1A. Excavación / Movimiento de tierras (m³)
+    if (obraCivilEfectiva.incluirExcavacion) {
+      const excCalc = calcularExcavacion(presupuesto.piscina, obraCivilEfectiva, config);
+      excavacion = excCalc.importe;
+      excavacionDetalle = excCalc.detalle;
+      if (excavacion > 0) {
+        const terrainLabel =
+          FACTORES_TERRENO[obraCivilEfectiva.tipoTerreno || 'normal']?.label || 'Terreno normal';
+        lineasDetalle.push({
+          concepto: `Excavación y Movimiento de Tierras (${terrainLabel})`,
+          tipo: 'EXCAVACION',
+          cantidad: excCalc.detalle.volumenEsponjadoM3,
+          unidad: 'm³',
+          base: excCalc.detalle.volumenBancoM3,
+          precioUnitario: excCalc.detalle.precioUnitarioM3,
+          subtotal: excavacion,
+          descripcion: `Vol. banco ${excCalc.detalle.volumenBancoM3} m³ × esponjamiento ${excCalc.detalle.factorEsponjamiento} (${excCalc.detalle.volumenEsponjadoM3} m³)`,
+        });
+      }
     }
 
-    if (presupuesto.recubrimiento) {
+    // 1B. Vaso y Estructura Gunita + Armadura (m² mojados según tramo de volumen)
+    if (obraCivilEfectiva.incluirVasoEstructura) {
+      const vasoCalc = calcularCosteVaso(superficieVaso, volumen, preciosBase, config);
+      vaso = vasoCalc.importe;
+      vasoFuente = vasoCalc.fuente;
+      vasoEspecificacion = vasoCalc.especificacion;
+
+      if (vaso > 0) {
+        const specText = vasoEspecificacion
+          ? `Gunita paredes ${vasoEspecificacion.grosorParedesCm}cm / solera ${vasoEspecificacion.grosorSueloCm}cm • ${vasoEspecificacion.capasMalla} capas malla 20x20x6 • ${vasoEspecificacion.zunchosPerimetrales} zunchos 8x11x8 • Vol. ${round2(volumen)} m³`
+          : `Volumen ${round2(volumen)} m³ (${vasoFuente})`;
+        lineasDetalle.push({
+          concepto: `Estructura Vaso Gunita (${presupuesto.piscina.forma || 'personalizada'})`,
+          tipo: 'VASO',
+          cantidad: superficieVaso > 0 ? round2(superficieVaso) : 1,
+          unidad: superficieVaso > 0 ? 'm²' : 'ud',
+          base: superficieVaso,
+          precioUnitario: superficieVaso > 0 ? round2(vaso / superficieVaso) : vaso,
+          subtotal: vaso,
+          descripcion: specText,
+        });
+      }
+    }
+
+    // 1C. Impermeabilización sobre superficie mojada (m²)
+    if (presupuesto.impermeabilizacion) {
+      const impSel = presupuesto.impermeabilizacion;
+      const impCalc = calcularImpermeabilizacion(superficieVaso, impSel);
+      impermeabilizacion = impCalc.costeBase;
+      impermeabilizacionMallaExtra = impCalc.costeMallaExtra;
+      recubrimientoIncluidoEnImpermeabilizacion = impCalc.sustituyeRecubrimiento;
+
+      if (impermeabilizacion > 0) {
+        const metaParts = [impSel.espesor, impSel.durabilidad].filter(Boolean);
+        if (impSel.mallaIncluida) metaParts.push('Malla incluida');
+        lineasDetalle.push({
+          concepto: `Impermeabilización: ${impSel.nombre}`,
+          tipo: 'IMPERMEABILIZACION',
+          cantidad: round2(superficieVaso),
+          unidad: 'm²',
+          base: superficieVaso,
+          precioUnitario: round2(impSel.precioM2),
+          subtotal: impermeabilizacion,
+          descripcion: metaParts.length > 0 ? metaParts.join(' • ') : undefined,
+        });
+      }
+
+      if (impermeabilizacionMallaExtra > 0 && impSel.mallaAdicional) {
+        lineasDetalle.push({
+          concepto: `Malla de refuerzo: ${impSel.mallaAdicional.nombre}`,
+          tipo: 'IMPERMEABILIZACION',
+          cantidad: round2(superficieVaso),
+          unidad: 'm²',
+          base: superficieVaso,
+          precioUnitario: round2(impSel.mallaAdicional.precioM2),
+          subtotal: impermeabilizacionMallaExtra,
+          descripcion: impSel.mallaAdicional.grosorMalla,
+        });
+      }
+    }
+
+    // 1D. Recubrimiento (Regla anti-doble-conteo: si la impermeabilización ya es acabado integral, no se duplica)
+    if (presupuesto.recubrimiento && !recubrimientoIncluidoEnImpermeabilizacion) {
       const precioM2 = Number(presupuesto.recubrimiento.precio || 0);
       recubrimiento = round2(superficieVaso * precioM2);
       lineasDetalle.push({
@@ -208,7 +316,12 @@ export const calcularDesglosePresupuesto = (
     });
   });
 
-  if (!isProductoSuelto && !hasStairItem && presupuesto.escalera && presupuesto.escalera.tipo !== 'sin_escalera') {
+  if (
+    !isProductoSuelto &&
+    !hasStairItem &&
+    presupuesto.escalera &&
+    presupuesto.escalera.tipo !== 'sin_escalera'
+  ) {
     const escaleraPrecio = round2(Number(presupuesto.escalera.precio || 0));
     if (escaleraPrecio > 0) {
       escaleras = round2(escaleras + escaleraPrecio);
@@ -232,7 +345,9 @@ export const calcularDesglosePresupuesto = (
   if (!isProductoSuelto) {
     (presupuesto.playas || []).forEach(p => {
       const importe = round2(
-        p.costeTotal !== undefined ? Number(p.costeTotal) : Number(p.superficie || 0) * Number(p.precioM2 || 0)
+        p.costeTotal !== undefined
+          ? Number(p.costeTotal)
+          : Number(p.superficie || 0) * Number(p.precioM2 || 0)
       );
       playas = round2(playas + importe);
       lineasDetalle.push({
@@ -266,7 +381,9 @@ export const calcularDesglosePresupuesto = (
       const supEspejo =
         cob.superficieCalculada ||
         piscina?.superficieEspejo ||
-        (piscina?.dimensiones ? Number(piscina.dimensiones.largo || 0) * Number(piscina.dimensiones.ancho || 0) : 0);
+        (piscina?.dimensiones
+          ? Number(piscina.dimensiones.largo || 0) * Number(piscina.dimensiones.ancho || 0)
+          : 0);
 
       if ((unit === 'm2' || unit === 'm²') && unitPrice > 0 && supEspejo > 0) {
         cubierta = round2(supEspejo * unitPrice);
@@ -312,9 +429,13 @@ export const calcularDesglosePresupuesto = (
     });
   }
 
+  const totalImpermeabilizacion = round2(impermeabilizacion + impermeabilizacionMallaExtra);
+
   // 4. Totales, multiplicador de calidad, descuento e IVA
   const subtotalPartidas = round2(
-    vaso +
+    excavacion +
+      vaso +
+      totalImpermeabilizacion +
       recubrimiento +
       coronacion +
       filtracion +
@@ -352,9 +473,15 @@ export const calcularDesglosePresupuesto = (
   const total = round2(baseImponible + iva);
 
   return {
+    excavacion,
+    excavacionDetalle,
     vaso,
     vasoFuente,
+    vasoEspecificacion,
+    impermeabilizacion: totalImpermeabilizacion,
+    impermeabilizacionMallaExtra,
     recubrimiento,
+    recubrimientoIncluidoEnImpermeabilizacion,
     coronacion,
     filtracion,
     escaleras,

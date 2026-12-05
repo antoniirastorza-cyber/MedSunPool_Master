@@ -122,7 +122,7 @@ export const generateQuotePDF = async (
     : [
         `Superficie Vaso: ${quote.superficie} m²`,
         `Perímetro: ${quote.perimetro} ml`,
-        `Calidad: ${quote.calidad}`,
+        `Calidad: ${quote.calidad}${quote.tipoPresupuesto ? ` (${quote.tipoPresupuesto})` : ''}`,
       ];
 
   let yPos = 95;

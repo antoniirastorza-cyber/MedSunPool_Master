@@ -157,10 +157,62 @@ export type VasoTarifaFuente =
   | 'tramo_aproximado'
   | 'sin_tarifa';
 
+export type TipoTerrenoExcavacion = 'normal' | 'arcilloso' | 'rocoso';
+
+export interface ObraCivilConfig {
+  tipoObra: 'nueva' | 'reforma';
+  incluirExcavacion: boolean;
+  incluirVasoEstructura: boolean;
+  tipoTerreno: TipoTerrenoExcavacion;
+  precioExcavacionM3?: number;
+}
+
+export interface ImpermeabilizacionSeleccion {
+  id: string;
+  origen: 'impermeabilizaciones' | 'impermeabilizaciones_tipos';
+  nombre: string;
+  tipo: string;
+  espesor?: string;
+  durabilidad?: string;
+  instalacionDias?: number;
+  precioM2: number;
+  esAcabadoIntegral: boolean;
+  mallaIncluida: boolean;
+  mallaAdicional?: {
+    id: string;
+    nombre: string;
+    grosorMalla?: string;
+    precioM2: number;
+  };
+}
+
+export interface ExcavacionDetalle {
+  volumenBancoM3: number;
+  volumenEsponjadoM3: number;
+  factorEsponjamiento: number;
+  coeficienteTerreno: number;
+  precioUnitarioM3: number;
+  fuenteTarifa: 'config_general' | 'personalizada' | 'referencia_obra' | 'no_aplica';
+}
+
+export interface VasoEspecificacion {
+  grosorParedesCm: number;
+  grosorSueloCm: number;
+  capasMalla: number;
+  zunchosPerimetrales: number;
+  descripcion?: string;
+}
+
 export interface PresupuestoDesglose {
+  excavacion: number;
+  excavacionDetalle?: ExcavacionDetalle;
   vaso: number;
   vasoFuente: VasoTarifaFuente;
+  vasoEspecificacion?: VasoEspecificacion;
+  impermeabilizacion: number;
+  impermeabilizacionMallaExtra: number;
   recubrimiento: number;
+  recubrimientoIncluidoEnImpermeabilizacion: boolean;
   coronacion: number;
   filtracion: number;
   escaleras: number;
@@ -202,6 +254,8 @@ export interface Presupuesto {
   descuento?: DescuentoPresupuesto;
 
   piscina?: Piscina;
+  obraCivil?: ObraCivilConfig;
+  impermeabilizacion?: ImpermeabilizacionSeleccion;
   escalera?: Escalera;
   cubierta?: Cubierta;
 
@@ -221,7 +275,9 @@ export interface Presupuesto {
   }[];
 
   costes?: {
+    excavacion?: number;
     vaso: number;
+    impermeabilizacion?: number;
     recubrimiento: number;
     coronacion: number;
     filtracion: number;

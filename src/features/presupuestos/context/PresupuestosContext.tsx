@@ -12,9 +12,11 @@ import {
   DescuentoPresupuesto,
   Escalera,
   EstadoPresupuesto,
+  ImpermeabilizacionSeleccion,
   Jacuzzi,
   Material,
   ModoPresupuesto,
+  ObraCivilConfig,
   Piscina,
   Playa,
   Presupuesto,
@@ -44,6 +46,8 @@ interface PresupuestosContextType {
   setDescuento: (descuento?: DescuentoPresupuesto) => void;
 
   updatePiscina: (piscina: Piscina) => void;
+  updateObraCivil: (partial: Partial<ObraCivilConfig>) => void;
+  updateImpermeabilizacion: (imp?: ImpermeabilizacionSeleccion) => void;
   updateEscalera: (escalera: Escalera) => void;
   updateCubierta: (cubierta: Cubierta) => void;
   updateRecubrimiento: (material: Material) => void;
@@ -82,12 +86,20 @@ interface PresupuestosProviderProps {
   children: ReactNode;
 }
 
+const DEFAULT_OBRA_CIVIL: ObraCivilConfig = {
+  tipoObra: 'nueva',
+  incluirExcavacion: true,
+  incluirVasoEstructura: true,
+  tipoTerreno: 'normal',
+};
+
 export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ children }) => {
   const [rawPresupuesto, setRawPresupuesto] = useState<Partial<Presupuesto>>({
     fechaCreacion: new Date(),
     estado: 'BORRADOR',
     modo: null,
     calidad: 'Estándar',
+    obraCivil: { ...DEFAULT_OBRA_CIVIL },
     playas: [],
     jacuzzis: [],
     items: [],
@@ -155,6 +167,29 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
 
   const updatePiscina = (piscina: Piscina) =>
     setRawPresupuesto(prev => ({ ...prev, piscina, fechaActualizacion: new Date() }));
+  const updateObraCivil = (partial: Partial<ObraCivilConfig>) =>
+    setRawPresupuesto(prev => {
+      const current = prev.obraCivil || DEFAULT_OBRA_CIVIL;
+      let next: ObraCivilConfig = { ...current, ...partial };
+      if (partial.tipoObra && partial.tipoObra !== current.tipoObra) {
+        if (partial.tipoObra === 'reforma') {
+          next = {
+            ...next,
+            incluirExcavacion: partial.incluirExcavacion ?? false,
+            incluirVasoEstructura: partial.incluirVasoEstructura ?? false,
+          };
+        } else {
+          next = {
+            ...next,
+            incluirExcavacion: partial.incluirExcavacion ?? true,
+            incluirVasoEstructura: partial.incluirVasoEstructura ?? true,
+          };
+        }
+      }
+      return { ...prev, obraCivil: next, fechaActualizacion: new Date() };
+    });
+  const updateImpermeabilizacion = (impermeabilizacion?: ImpermeabilizacionSeleccion) =>
+    setRawPresupuesto(prev => ({ ...prev, impermeabilizacion, fechaActualizacion: new Date() }));
   const updateEscalera = (escalera: Escalera) =>
     setRawPresupuesto(prev => ({ ...prev, escalera, fechaActualizacion: new Date() }));
   const updateCubierta = (cubierta: Cubierta) =>
@@ -259,7 +294,9 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
       sobrecostesTerreno:
         analisisTerreno?.costesExtraSugeridos || rawPresupuesto.sobrecostesTerreno,
       costes: {
+        excavacion: desglose.excavacion,
         vaso: desglose.vaso,
+        impermeabilizacion: desglose.impermeabilizacion,
         recubrimiento: desglose.recubrimiento,
         coronacion: desglose.coronacion,
         filtracion: desglose.filtracion,
@@ -349,6 +386,7 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
       estado: 'BORRADOR',
       modo: null,
       calidad: 'Estándar',
+      obraCivil: { ...DEFAULT_OBRA_CIVIL },
       playas: [],
       jacuzzis: [],
       items: [],
@@ -375,6 +413,8 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
         setCalidad,
         setDescuento,
         updatePiscina,
+        updateObraCivil,
+        updateImpermeabilizacion,
         updateEscalera,
         updateCubierta,
         updateRecubrimiento,

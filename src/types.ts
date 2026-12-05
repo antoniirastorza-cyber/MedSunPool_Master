@@ -372,7 +372,9 @@ export interface GiftSelection {
 // ============================================
 
 export type LineaDetalleTipo =
+  | 'EXCAVACION'
   | 'VASO'
+  | 'IMPERMEABILIZACION'
   | 'ESCALERA'
   | 'CLIMATIZACION'
   | 'FILTRACION'
@@ -460,6 +462,7 @@ export interface PiscinaPersonalizadaPayload {
   lineasDetalle?: LineaDetallePresupuesto[];
 
   costes: {
+    excavacion?: number; // Excavation cost
     vaso: number; // Structure cost based on config base price
     impermeabilizacion?: number; // Cost of waterproofing
     recubrimiento: number;
@@ -530,6 +533,18 @@ export interface ImpermeabilizacionTipo {
   instalacion_dias: number;
   createdAt?: any;
   updatedAt?: any;
+}
+
+export interface ImpermeabilizacionBase {
+  id: string;
+  nombre: string;
+  tipo: string;
+  descripcion: string;
+  espesor: string;
+  precio_m2: number;
+  orden?: number;
+  visible?: boolean;
+  activo?: boolean;
 }
 
 // --- Materials & Finishes ---

@@ -20,7 +20,8 @@ const RevisionPresupuesto: React.FC = () => {
   const [status, setStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
 
-  const { piscina, playas, jacuzzis, cubierta, escalera } = currentPresupuesto;
+  const { piscina, obraCivil, impermeabilizacion, playas, jacuzzis, cubierta, escalera } =
+    currentPresupuesto;
   const isProductoSuelto = currentPresupuesto.modo === 'producto_suelto';
   const normalizedDims = normalizePoolDimensions(piscina?.dimensiones);
 
@@ -140,9 +141,32 @@ const RevisionPresupuesto: React.FC = () => {
                   </span>
                 </div>
                 <div>
+                  <span className="text-gray-500 block">Tipo de Obra y Terreno</span>
+                  <span className="font-semibold capitalize">
+                    {obraCivil?.tipoObra === 'reforma' ? 'Reforma' : 'Obra Nueva'} •{' '}
+                    {obraCivil?.tipoTerreno || 'normal'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Excavación</span>
+                  <span className="font-semibold">
+                    {obraCivil?.incluirExcavacion && desglose.excavacionDetalle
+                      ? `${desglose.excavacionDetalle.volumenBancoM3} m³ banco (${desglose.excavacionDetalle.volumenEsponjadoM3} m³ esponj.)`
+                      : 'No incluida'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Impermeabilización</span>
+                  <span className="font-semibold">
+                    {impermeabilizacion?.nombre || 'No seleccionada'}
+                  </span>
+                </div>
+                <div>
                   <span className="text-gray-500 block">Recubrimiento</span>
                   <span className="font-semibold">
-                    {currentPresupuesto.recubrimiento?.nombre || 'No seleccionado'}
+                    {desglose.recubrimientoIncluidoEnImpermeabilizacion
+                      ? 'Incluido en sistema integral'
+                      : currentPresupuesto.recubrimiento?.nombre || 'No seleccionado'}
                   </span>
                 </div>
                 <div>
