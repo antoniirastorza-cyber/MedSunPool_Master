@@ -61,8 +61,10 @@ export function normalizePoolShapeName(shape?: string): PoolShapeType {
   const aliasMap: Record<string, PoolShapeType> = {
     l: 'l_shape',
     l_shape: 'l_shape',
+    forma_l: 'l_shape',
     u: 'u_shape',
     u_shape: 'u_shape',
+    forma_u: 'u_shape',
     t: 'forma_t',
     forma_t: 'forma_t',
     circulo: 'circular',
@@ -75,9 +77,15 @@ export function normalizePoolShapeName(shape?: string): PoolShapeType {
     triangulo: 'triangulo',
     romana: 'romana',
     grecian: 'grecian',
+    griega: 'grecian',
     teardrop: 'teardrop',
+    lagrima: 'teardrop',
+    lágrima: 'teardrop',
     yin_yang: 'yin_yang',
     eight: 'eight',
+    ocho: 'eight',
+    forma_8: 'eight',
+    '8': 'eight',
   };
   return aliasMap[raw] || 'rectangular';
 }
@@ -258,9 +266,13 @@ function buildRawThreeShape(shapeName: PoolShapeType, d: SanitizedPoolDims3D): T
       break;
     }
     case 'rinon': {
-      s.moveTo(0, W / 2);
-      s.bezierCurveTo(0, -W * 0.25, L, -W * 0.15, L, W / 2);
-      s.bezierCurveTo(L, W * 1.15, 0, W * 1.25, 0, W / 2);
+      // Silueta riñón clásica con dos lóbulos asimétricos, lomo inferior convexo y cintura superior cóncava
+      s.moveTo(L * 0.24, 0);
+      s.bezierCurveTo(L * 0.4, 0, L * 0.6, W * 0.08, L * 0.76, W * 0.08);
+      s.bezierCurveTo(L * 1.02, W * 0.08, L * 1.02, W * 0.92, L * 0.76, W * 0.92);
+      s.bezierCurveTo(L * 0.64, W * 0.92, L * 0.6, W * 0.62, L * 0.5, W * 0.62);
+      s.bezierCurveTo(L * 0.4, W * 0.62, L * 0.36, W, L * 0.24, W);
+      s.bezierCurveTo(-L * 0.06, W, -L * 0.06, 0, L * 0.24, 0);
       break;
     }
     case 'romana': {
@@ -290,7 +302,8 @@ function buildRawThreeShape(shapeName: PoolShapeType, d: SanitizedPoolDims3D): T
       const r = W / 2;
       const cx = Math.max(r + 0.5, L - r);
       s.moveTo(cx, 0);
-      s.bezierCurveTo(-L * 0.18, 0, -L * 0.18, W, cx, W);
+      s.bezierCurveTo(cx * 0.45, 0, cx * 0.2, r * 0.68, 0, r);
+      s.bezierCurveTo(cx * 0.2, r * 1.32, cx * 0.45, W, cx, W);
       s.absarc(cx, r, r, Math.PI / 2, -Math.PI / 2, true);
       break;
     }
@@ -302,15 +315,52 @@ function buildRawThreeShape(shapeName: PoolShapeType, d: SanitizedPoolDims3D): T
       break;
     }
     case 'eight': {
-      const r = Math.min(W / 2, L * 0.36);
+      const r = Math.min(W / 2, L * 0.3);
       const centerX1 = r;
-      const centerX2 = Math.max(centerX1 + 0.6, L - r);
-      const waistHalf = r * 0.52;
-      s.moveTo(centerX1, 0);
+      const centerX2 = Math.max(centerX1 + r * 0.9, L - r);
+      const midX = (centerX1 + centerX2) / 2;
+      const spanX = Math.max(0.4, centerX2 - centerX1);
+      const waistHalf = r * 0.36;
+
+      // Arranque exacto en el polo superior del lóbulo izquierdo (Math.PI / 2)
+      s.moveTo(centerX1, 2 * r);
       s.absarc(centerX1, r, r, Math.PI / 2, (3 * Math.PI) / 2, false);
-      s.quadraticCurveTo((centerX1 + centerX2) / 2, r - waistHalf, centerX2, 0);
+      // Cintura inferior estrecha y simétrica entre lóbulos
+      s.bezierCurveTo(
+        centerX1 + spanX * 0.25,
+        0,
+        midX - spanX * 0.16,
+        r - waistHalf,
+        midX,
+        r - waistHalf
+      );
+      s.bezierCurveTo(
+        midX + spanX * 0.16,
+        r - waistHalf,
+        centerX2 - spanX * 0.25,
+        0,
+        centerX2,
+        0
+      );
+      // Lóbulo derecho (-Math.PI / 2 -> Math.PI / 2)
       s.absarc(centerX2, r, r, -Math.PI / 2, Math.PI / 2, false);
-      s.quadraticCurveTo((centerX1 + centerX2) / 2, r + waistHalf, centerX1, 2 * r);
+      // Cintura superior estrecha de vuelta al lóbulo izquierdo
+      s.bezierCurveTo(
+        centerX2 - spanX * 0.25,
+        2 * r,
+        midX + spanX * 0.16,
+        r + waistHalf,
+        midX,
+        r + waistHalf
+      );
+      s.bezierCurveTo(
+        midX - spanX * 0.16,
+        r + waistHalf,
+        centerX1 + spanX * 0.25,
+        2 * r,
+        centerX1,
+        2 * r
+      );
       break;
     }
     default: {
@@ -410,6 +460,31 @@ export function createCenteredPoolContour(
     shape: centeredShape,
     contour: centeredContour,
     bounds,
+  };
+}
+
+export function contourToSvgPath(contour: THREE.Vector2[], flipY: boolean = true): string {
+  if (!contour || contour.length === 0) return '';
+  const ySign = flipY ? -1 : 1;
+  return (
+    contour
+      .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(4)} ${(p.y * ySign).toFixed(4)}`)
+      .join(' ') + ' Z'
+  );
+}
+
+export function buildCenteredPoolSvgPath(
+  shapeInput?: string,
+  dimsInput?: Partial<PoolDimensions> | null,
+  flipY: boolean = true
+): {
+  svgPath: string;
+  contour: CenteredPoolContour;
+} {
+  const contour = createCenteredPoolContour(shapeInput, dimsInput);
+  return {
+    svgPath: contourToSvgPath(contour.contour, flipY),
+    contour,
   };
 }
 

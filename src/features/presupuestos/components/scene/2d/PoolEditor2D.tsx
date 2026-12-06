@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { Stage, Layer, Rect, Group, Path } from 'react-konva';
 import { PoolSceneData, PoolObjectState, PoolObjectType } from '../types';
-import { generatePoolPath } from '../../../utils/poolShapeGenerators';
+import { buildCenteredPoolSvgPath } from '../../../utils/pool3DGeometry';
 
 interface PoolEditor2DProps {
   data: PoolSceneData;
@@ -18,14 +18,16 @@ const PoolEditor2D: React.FC<PoolEditor2DProps> = ({
   data, width = 400, height = 300
 }) => {
   const { shape, dimensions } = data;
-  const svgPath = generatePoolPath(shape, dimensions);
-  
+  const { svgPath, contour } = useMemo(
+    () => buildCenteredPoolSvgPath(shape, dimensions),
+    [shape, dimensions]
+  );
+
   const SCALE = useMemo(() => {
-    const l = dimensions.largo || dimensions.largo_total || dimensions.diametro || dimensions.lado || 10;
-    const w = dimensions.ancho || dimensions.ancho_externo || dimensions.diametro || dimensions.lado || 5;
-    const maxDim = Math.max(l, w);
-    return (Math.min(width, height) * 0.6) / (maxDim || 1);
-  }, [width, height, dimensions]);
+    const scaleX = (width * 0.72) / Math.max(contour.bounds.width, 0.5);
+    const scaleY = (height * 0.72) / Math.max(contour.bounds.height, 0.5);
+    return Math.min(scaleX, scaleY);
+  }, [width, height, contour.bounds]);
 
   const centerX = width / 2;
   const centerY = height / 2;

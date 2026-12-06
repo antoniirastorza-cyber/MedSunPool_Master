@@ -13,7 +13,7 @@ import {
 import { FIRESTORE_COLLECTIONS } from '../../../constants/firestore';
 import { catalogService } from '../../../services/catalogService';
 import { climatizacionService } from '../../../services/climatizacionService';
-import { getConfig } from '../../../services/configuracionService';
+import { getConfig, getMetodosPago } from '../../../services/configuracionService';
 import { db } from '../../../services/firebase';
 import { iluminacionService } from '../../../services/iluminacionService';
 import { limpiezaService } from '../../../services/limpiezaService';
@@ -293,12 +293,13 @@ export const generarPdfPresupuesto = async (
   try {
     console.log('📄 Generando PDF real para:', presupuesto.id || 'BORRADOR');
 
-    const [config, catalogoItems] = await Promise.all([
+    const [config, catalogoItems, metodosPago] = await Promise.all([
       getConfig(),
       catalogService.getUnifiedCatalog().catch(err => {
         console.warn('No se pudo cargar el catálogo completo para el PDF:', err);
         return [];
       }),
+      getMetodosPago().catch(() => []),
     ]);
 
     const desgloseFinal =
@@ -309,7 +310,7 @@ export const generarPdfPresupuesto = async (
       });
 
     const payload = presupuestoToQuotePayload(presupuesto, desgloseFinal, config);
-    await generateQuotePDF(payload, config, catalogoItems);
+    await generateQuotePDF(payload, config, catalogoItems, metodosPago);
   } catch (e) {
     console.error('Error generando PDF:', e);
     throw e;

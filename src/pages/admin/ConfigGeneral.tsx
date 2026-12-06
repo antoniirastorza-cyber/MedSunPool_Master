@@ -1,4 +1,6 @@
 import {
+  ArrowDown,
+  ArrowUp,
   Building,
   CreditCard,
   Database,
@@ -23,6 +25,7 @@ import {
   saveGarantia,
   saveMetodoPago,
   subscribeToConfig,
+  updateMetodosPagoOrder,
 } from '../../services/configuracionService';
 import {
   deletePrecioBase,
@@ -369,14 +372,46 @@ const ConfigGeneral: React.FC = () => {
   const handleSavePagoAction = async (pago: Partial<MetodoPago>) => {
     if (!pago.nombre) return alert('El nombre es obligatorio');
     try {
+      const payload: Partial<MetodoPago> = {
+        ...pago,
+        orden:
+          typeof pago.orden === 'number' && Number.isFinite(pago.orden)
+            ? pago.orden
+            : pago.id
+              ? undefined
+              : metodosPago.length + 1,
+      };
       // @ts-expect-error Partial type
-      await saveMetodoPago(pago);
+      await saveMetodoPago(payload);
       setNewPago(emptyPago);
       setEditingPago(null);
       const mp = await getMetodosPago();
       setMetodosPago(mp);
     } catch (e) {
       alert('Error guardando método de pago');
+    }
+  };
+
+  const handleMovePago = async (index: number, direction: 'up' | 'down') => {
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= metodosPago.length) return;
+
+    const reordered = [...metodosPago];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIndex, 0, moved);
+
+    const normalized = reordered.map((item, idx) => ({ ...item, orden: idx + 1 }));
+    setMetodosPago(normalized);
+
+    try {
+      await updateMetodosPagoOrder(normalized);
+      const fresh = await getMetodosPago();
+      setMetodosPago(fresh);
+    } catch (e) {
+      console.error('Error updating payment method order:', e);
+      alert('Error guardando el orden de los métodos de pago');
+      const rollback = await getMetodosPago();
+      setMetodosPago(rollback);
     }
   };
 
@@ -885,6 +920,7 @@ const ConfigGeneral: React.FC = () => {
             <table className="w-full text-left text-sm">
               <thead className="bg-gray-50 text-gray-500 font-medium">
                 <tr>
+                  <th className="p-2">Orden</th>
                   <th className="p-2">Estado</th>
                   <th className="p-2">Nombre</th>
                   <th className="p-2">Descripción</th>
@@ -894,8 +930,33 @@ const ConfigGeneral: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {metodosPago.map(mp => (
+                {metodosPago.map((mp, idx) => (
                   <tr key={mp.id}>
+                    <td className="p-2 whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <span className="text-[11px] font-bold text-gray-500 w-5 text-center">
+                          #{idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleMovePago(idx, 'up')}
+                          disabled={idx === 0}
+                          title="Subir orden"
+                          className="p-1 rounded border border-gray-200 text-gray-600 hover:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed"
+                        >
+                          <ArrowUp size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMovePago(idx, 'down')}
+                          disabled={idx === metodosPago.length - 1}
+                          title="Bajar orden"
+                          className="p-1 rounded border border-gray-200 text-gray-600 hover:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed"
+                        >
+                          <ArrowDown size={13} />
+                        </button>
+                      </div>
+                    </td>
                     <td className="p-2">
                       <ToggleSwitch
                         checked={mp.activo}

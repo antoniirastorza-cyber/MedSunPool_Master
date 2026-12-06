@@ -18,7 +18,7 @@ import FilterPanel from '../../components/search/FilterPanel';
 import { useAuth } from '../../contexts/AuthContext';
 import { filterQuotes } from '../../services/busquedaService';
 import { catalogService } from '../../services/catalogService';
-import { getConfig } from '../../services/configuracionService';
+import { getConfig, getMetodosPago } from '../../services/configuracionService';
 import {
   exportQuotesToCSV,
   exportQuotesToXLSX,
@@ -30,6 +30,7 @@ import { getQuotes, saveCustomQuote } from '../../services/presupuestosService';
 import {
   ConfiguracionGeneral,
   DiscountLog,
+  MetodoPago,
   PiscinaPersonalizadaPayload,
   SearchFilters,
   TipoEventoPresupuesto,
@@ -97,6 +98,7 @@ const QuoteManager: React.FC = () => {
   // Dependencies
   const [catalogItems, setCatalogItems] = useState<UnifiedCatalogItem[]>([]);
   const [config, setConfig] = useState<ConfiguracionGeneral | null>(null);
+  const [metodosPago, setMetodosPago] = useState<MetodoPago[]>([]);
 
   // Discount Modal State
   const [isDiscountModalOpen, setIsDiscountModalOpen] = useState(false);
@@ -115,15 +117,17 @@ const QuoteManager: React.FC = () => {
   const loadData = async () => {
     // setLoading(true); // Initial state is true, avoid sync render
     // Increased limit to fetch more data for client-side filtering
-    const [qData, items, cData] = await Promise.all([
+    const [qData, items, cData, mpData] = await Promise.all([
       getQuotes(100),
       catalogService.getUnifiedCatalog(),
       getConfig(),
+      getMetodosPago().catch(() => []),
     ]);
     setQuotes(qData);
     // setFilteredQuotes(qData); // No need, derived
     setCatalogItems(items);
     setConfig(cData);
+    setMetodosPago(mpData);
     setLoading(false);
   };
 
@@ -302,7 +306,7 @@ const QuoteManager: React.FC = () => {
 
   const handleDownloadPDF = async () => {
     if (selectedQuote && config) {
-      generateQuotePDF(selectedQuote, config, catalogItems);
+      generateQuotePDF(selectedQuote, config, catalogItems, metodosPago);
     }
   };
 

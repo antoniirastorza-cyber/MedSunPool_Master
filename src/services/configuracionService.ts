@@ -8,6 +8,7 @@ import {
   onSnapshot,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { FIRESTORE_COLLECTIONS } from '../constants/firestore';
 import { ConfiguracionGeneral, Garantia, MetodoPago } from '../types';
@@ -197,10 +198,22 @@ export const deleteGarantia = async (id: string) => {
 
 // --- Payment Methods CRUD ---
 
+export const sortMetodosPago = (metodos: MetodoPago[]): MetodoPago[] => {
+  return [...metodos].sort((a, b) => {
+    const orderA = typeof a.orden === 'number' && Number.isFinite(a.orden) ? a.orden : Number.MAX_SAFE_INTEGER;
+    const orderB = typeof b.orden === 'number' && Number.isFinite(b.orden) ? b.orden : Number.MAX_SAFE_INTEGER;
+    if (orderA !== orderB) {
+      return orderA - orderB;
+    }
+    return (a.nombre || '').localeCompare(b.nombre || '', 'es', { sensitivity: 'base' });
+  });
+};
+
 export const getMetodosPago = async (): Promise<MetodoPago[]> => {
   try {
     const snapshot = await getDocs(collection(db, FIRESTORE_COLLECTIONS.METODOS_PAGO));
-    return snapshot.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) }) as MetodoPago);
+    const list = snapshot.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) }) as MetodoPago);
+    return sortMetodosPago(list);
   } catch (e) {
     console.error('Error fetching payment methods', e);
     return [];
@@ -209,11 +222,31 @@ export const getMetodosPago = async (): Promise<MetodoPago[]> => {
 
 export const saveMetodoPago = async (metodo: MetodoPago) => {
   const { id, ...data } = metodo;
-  if (id) {
-    await updateDoc(doc(db, FIRESTORE_COLLECTIONS.METODOS_PAGO, id), data);
+  const payload: Record<string, any> = { ...data };
+  if (typeof metodo.orden === 'number' && Number.isFinite(metodo.orden)) {
+    payload.orden = metodo.orden;
   } else {
-    await addDoc(collection(db, FIRESTORE_COLLECTIONS.METODOS_PAGO), data);
+    delete payload.orden;
   }
+  if (id) {
+    await updateDoc(doc(db, FIRESTORE_COLLECTIONS.METODOS_PAGO, id), payload);
+  } else {
+    await addDoc(collection(db, FIRESTORE_COLLECTIONS.METODOS_PAGO), payload);
+  }
+};
+
+export const updateMetodosPagoOrder = async (orderedMetodos: MetodoPago[]): Promise<void> => {
+  const withIds = orderedMetodos
+    .map((m, idx) => ({ id: m.id, orden: idx + 1 }))
+    .filter((entry): entry is { id: string; orden: number } => Boolean(entry.id));
+
+  if (withIds.length === 0) return;
+
+  const batch = writeBatch(db);
+  withIds.forEach(entry => {
+    batch.update(doc(db, FIRESTORE_COLLECTIONS.METODOS_PAGO, entry.id), { orden: entry.orden });
+  });
+  await batch.commit();
 };
 
 export const deleteMetodoPago = async (id: string) => {

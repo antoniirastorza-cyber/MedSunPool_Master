@@ -4,19 +4,28 @@ import {
   ChevronRight,
   Circle,
   Columns,
+  Droplets,
+  Grid2X2,
   Layers,
+  Layout,
   Loader2,
   Magnet,
+  Minus,
   MousePointer2,
+  Plus,
+  RectangleHorizontal,
+  RotateCcw,
   Save,
   Square,
   Triangle,
+  Zap,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import FiltrationGroupSelector from '../../components/filtration/FiltrationGroupSelector';
 import Pool2DBlueprint from '../../components/visualization/Pool2DBlueprint';
 import Pool3DViewer from '../../components/visualization/Pool3DViewerFinal';
+import { FIRESTORE_COLLECTIONS } from '../../constants/firestore';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   calculatePerimeter,
@@ -26,6 +35,14 @@ import {
 import { normalizePoolDimensions } from '../../features/presupuestos/utils/presupuestoAdapter';
 import { catalogService } from '../../services/catalogService';
 import { getConfig } from '../../services/configuracionService';
+import {
+  calculateExtraSkimmersCost,
+  extractSkimmerCatalogOptions,
+  getComponentesFiltracion,
+  getGruposFiltracion,
+  getRecommendedGroup,
+  SkimmerCatalogOption,
+} from '../../services/filtracionService';
 import { getPreciosBase } from '../../services/preciosBaseService';
 import { saveCustomQuote } from '../../services/presupuestosService';
 import {
@@ -47,16 +64,29 @@ const CustomCalculator: React.FC = () => {
 
   // Data
   const [catalogItems, setCatalogItems] = useState<UnifiedCatalogItem[]>([]);
+  const [filtrationGroupsData, setFiltrationGroupsData] = useState<GrupoFiltracion[]>([]);
+  const [skimmerOptions, setSkimmerOptions] = useState<SkimmerCatalogOption[]>([]);
   const [config, setConfig] = useState<ConfiguracionGeneral | null>(null);
   const [preciosBase, setPreciosBase] = useState<PrecioBaseVaso[]>([]);
 
   // Configuration State
   const [shape, setShape] = useState<PoolShapeType>('rectangular');
   const [dims, setDims] = useState<PoolDimensions>({
-    largo: 0,
-    ancho: 0,
-    largo2: 0,
-    ancho2: 0,
+    largo: 8,
+    ancho: 4,
+    largo1: 8,
+    ancho1: 4,
+    largo2: 4,
+    ancho2: 3,
+    lado: 5,
+    diametro: 4,
+    base: 6,
+    altura: 4,
+    largo_total: 10,
+    ancho_externo: 6,
+    ancho_interno: 3,
+    altura_brazos: 5,
+    radio_esquinas: 0.8,
     profundidadMin: 1.2, // Default depth is useful
     profundidadMax: 1.6,
     tipoFondo: 'plano',
@@ -72,6 +102,8 @@ const CustomCalculator: React.FC = () => {
     coronacion: '',
     extras: [] as string[],
   });
+  const [extraSkimmers, setExtraSkimmers] = useState<number>(0);
+  const [selectedSkimmerId, setSelectedSkimmerId] = useState<string>('');
   const [clientName, setClientName] = useState('');
   const [comments, setComments] = useState('');
 
@@ -79,14 +111,26 @@ const CustomCalculator: React.FC = () => {
   useEffect(() => {
     const init = async () => {
       try {
-        const [items, cfg, bases] = await Promise.all([
+        const [items, cfg, bases, groups, basicComps] = await Promise.all([
           catalogService.getUnifiedCatalog(),
           getConfig(),
           getPreciosBase(),
+          getGruposFiltracion(true),
+          getComponentesFiltracion({
+            coleccion: FIRESTORE_COLLECTIONS.EQUIPAMIENTO_BASICO,
+          }).catch(() => []),
         ]);
         setCatalogItems(items);
         setConfig(cfg);
         setPreciosBase(bases);
+        setFiltrationGroupsData(groups);
+
+        const detectedSkimmers = extractSkimmerCatalogOptions([...basicComps, ...items]);
+        setSkimmerOptions(detectedSkimmers);
+        if (detectedSkimmers.length > 0) {
+          const withPrice = detectedSkimmers.find(s => s.precio > 0) || detectedSkimmers[0];
+          setSelectedSkimmerId(withPrice.id);
+        }
       } catch (e) {
         console.error(e);
       } finally {
@@ -130,26 +174,41 @@ const CustomCalculator: React.FC = () => {
     });
   }, [dims, shape]);
 
-  // Derived Filtration Groups from Catalog
+  // Derived Filtration Groups (Real Firestore `grupos_filtracion` schema + fallback)
   const filtrationGroups = useMemo(() => {
+    if (filtrationGroupsData.length > 0) {
+      return filtrationGroupsData;
+    }
     return catalogItems
       .filter(i => i.tipo === 'grupo_filtracion')
-      .map(i => ({ ...i, ...(i.originalData || {}) }) as unknown as GrupoFiltracion);
-  }, [catalogItems]);
+      .map(i => {
+        const raw = i as any;
+        return {
+          ...i,
+          ...(i.originalData || {}),
+          precio: typeof raw.precio_base === 'number' ? raw.precio_base : raw.precio || 0,
+          volumenMin: raw.rango_volumen?.minimo ?? raw.volumenMin ?? 0,
+          volumenMax: raw.rango_volumen?.maximo ?? raw.volumenMax ?? 0,
+        } as unknown as GrupoFiltracion;
+      });
+  }, [filtrationGroupsData, catalogItems]);
+
+  const activeSkimmerOption = useMemo<SkimmerCatalogOption>(() => {
+    const chosen =
+      skimmerOptions.find(s => s.id === selectedSkimmerId) ||
+      skimmerOptions.find(s => s.precio > 0) ||
+      skimmerOptions[0];
+    return chosen && chosen.precio > 0
+      ? chosen
+      : { id: 'skimmer-estandar', nombre: chosen?.nombre || 'Skimmer adicional 2"', precio: 85 };
+  }, [skimmerOptions, selectedSkimmerId]);
 
   // --- Auto-Select Filtration Group on Volume Change ---
   useEffect(() => {
-    if (filtrationGroups.length > 0 && metrics.volume > 0) {
-      // Logic duplicated from filtracionService to avoid importing service logic if simple
-      // Matches volume range
-      const rec = filtrationGroups.find(
-        g => metrics.volume >= g.volumenMin && metrics.volume <= g.volumenMax
-      );
-
-      if (rec) {
-        if (!selectedIds.grupoFiltracion) {
-          setSelectedIds(prev => ({ ...prev, grupoFiltracion: rec.id! }));
-        }
+    if (filtrationGroups.length > 0 && metrics.volume > 0 && !selectedIds.grupoFiltracion) {
+      const rec = getRecommendedGroup(filtrationGroups, metrics.volume);
+      if (rec?.id) {
+        setSelectedIds(prev => ({ ...prev, grupoFiltracion: rec.id! }));
       }
     }
   }, [metrics.volume, filtrationGroups, selectedIds.grupoFiltracion]);
@@ -184,6 +243,7 @@ const CustomCalculator: React.FC = () => {
         recubrimiento: 0,
         coronacion: 0,
         equipamiento: 0,
+        skimmers: 0,
         extras: 0,
         totalNeto: 0,
         iva: 0,
@@ -205,9 +265,12 @@ const CustomCalculator: React.FC = () => {
       vasoCost = metrics.area * config.precioBaseM2 + metrics.volume * config.precioBaseM3;
     }
 
-    // Filtration Cost
+    // Filtration Cost (use real GrupoFiltracion precio + extra skimmers)
+    const selectedGroup = filtrationGroups.find(g => g.id === selectedIds.grupoFiltracion);
     const groupItem = catalogItems.find(i => i.id === selectedIds.grupoFiltracion);
-    const eqCost = groupItem ? groupItem.precio : 0;
+    const groupCost = selectedGroup?.precio ?? groupItem?.precio ?? 0;
+    const skimmersCost = calculateExtraSkimmersCost(extraSkimmers, activeSkimmerOption.precio);
+    const eqCost = groupCost + skimmersCost;
 
     const coating = catalogItems.find(i => i.id === selectedIds.recubrimiento);
     const coatingCost = coating ? coating.precio * metrics.area : 0;
@@ -231,12 +294,23 @@ const CustomCalculator: React.FC = () => {
       recubrimiento: coatingCost,
       coronacion: copingCost,
       equipamiento: eqCost,
+      skimmers: skimmersCost,
       extras: extrasCost,
       totalNeto,
       iva: ivaAmount,
       total: totalNeto + ivaAmount,
     };
-  }, [metrics, selectedIds, quality, config, catalogItems, preciosBase]);
+  }, [
+    metrics,
+    selectedIds,
+    quality,
+    config,
+    catalogItems,
+    preciosBase,
+    filtrationGroups,
+    extraSkimmers,
+    activeSkimmerOption.precio,
+  ]);
 
   // --- 5. Save Handler ---
   const handleSave = async () => {
@@ -264,7 +338,23 @@ const CustomCalculator: React.FC = () => {
 
         calidad: quality,
         costes: costs,
-        comentarios: comments,
+        comentarios:
+          extraSkimmers > 0
+            ? `${comments ? `${comments} | ` : ''}Skimmers adicionales: +${extraSkimmers} (${activeSkimmerOption.nombre})`
+            : comments,
+        lineasDetalle:
+          extraSkimmers > 0
+            ? [
+                {
+                  concepto: `Skimmer adicional (${activeSkimmerOption.nombre})`,
+                  tipo: 'FILTRACION',
+                  cantidad: extraSkimmers,
+                  unidad: 'ud',
+                  precioUnitario: activeSkimmerOption.precio,
+                  subtotal: costs.skimmers,
+                },
+              ]
+            : undefined,
         fecha: new Date(),
         usuarioId: currentUser?.uid || 'unknown',
         clienteNombre: clientName,
@@ -318,58 +408,34 @@ const CustomCalculator: React.FC = () => {
             <div className="animate-fadeIn">
               <h3 className="font-bold text-navy mb-4">1. Selecciona Forma</h3>
               <div className="grid grid-cols-3 gap-2">
-                <button
-                  onClick={() => setShape('rectangular')}
-                  className={`p-4 border rounded-xl flex flex-col items-center justify-center text-center hover:bg-white transition ${shape === 'rectangular' ? 'border-cyan bg-white shadow' : 'border-gray-200'}`}
-                >
-                  <Square className="mb-2 text-navy" /> <span className="text-xs">Rectangular</span>
-                </button>
-                <button
-                  onClick={() => setShape('circular')}
-                  className={`p-4 border rounded-xl flex flex-col items-center justify-center text-center hover:bg-white transition ${shape === 'circular' ? 'border-cyan bg-white shadow' : 'border-gray-200'}`}
-                >
-                  <Circle className="mb-2 text-navy" /> <span className="text-xs">Circular</span>
-                </button>
-                <button
-                  onClick={() => setShape('ovalada')}
-                  className={`p-4 border rounded-xl flex flex-col items-center justify-center text-center hover:bg-white transition ${shape === 'ovalada' ? 'border-cyan bg-white shadow' : 'border-gray-200'}`}
-                >
-                  <Circle className="mb-2 text-navy scale-x-125" />{' '}
-                  <span className="text-xs">Ovalada</span>
-                </button>
-                <button
-                  onClick={() => setShape('triangulo')}
-                  className={`p-4 border rounded-xl flex flex-col items-center justify-center text-center hover:bg-white transition ${shape === 'triangulo' ? 'border-cyan bg-white shadow' : 'border-gray-200'}`}
-                >
-                  <Triangle className="mb-2 text-navy" /> <span className="text-xs">Triángulo</span>
-                </button>
-                <button
-                  onClick={() => setShape('l_shape')}
-                  className={`p-4 border rounded-xl flex flex-col items-center justify-center text-center hover:bg-white transition ${shape === 'l_shape' ? 'border-cyan bg-white shadow' : 'border-gray-200'}`}
-                >
-                  <Layers className="mb-2 text-navy" /> <span className="text-xs">Forma en L</span>
-                </button>
-                <button
-                  onClick={() => setShape('rinon')}
-                  className={`p-4 border rounded-xl flex flex-col items-center justify-center text-center hover:bg-white transition ${shape === 'rinon' ? 'border-cyan bg-white shadow' : 'border-gray-200'}`}
-                >
-                  <MousePointer2 className="mb-2 text-navy" />{' '}
-                  <span className="text-xs">Riñón</span>
-                </button>
-                <button
-                  onClick={() => setShape('u_shape')}
-                  className={`p-4 border rounded-xl flex flex-col items-center justify-center text-center hover:bg-white transition ${shape === 'u_shape' ? 'border-cyan bg-white shadow' : 'border-gray-200'}`}
-                >
-                  <Magnet className="mb-2 text-navy rotate-180" />{' '}
-                  <span className="text-xs">Forma U</span>
-                </button>
-                <button
-                  onClick={() => setShape('forma_t')}
-                  className={`p-4 border rounded-xl flex flex-col items-center justify-center text-center hover:bg-white transition ${shape === 'forma_t' ? 'border-cyan bg-white shadow' : 'border-gray-200'}`}
-                >
-                  <Columns className="mb-2 text-navy -rotate-90" />{' '}
-                  <span className="text-xs">Forma T</span>
-                </button>
+                {[
+                  { id: 'rectangular' as PoolShapeType, label: 'Rectangular', icon: <RectangleHorizontal className="mb-2 text-navy" /> },
+                  { id: 'cuadrada' as PoolShapeType, label: 'Cuadrada', icon: <Square className="mb-2 text-navy" /> },
+                  { id: 'circular' as PoolShapeType, label: 'Circular', icon: <Circle className="mb-2 text-navy" /> },
+                  { id: 'ovalada' as PoolShapeType, label: 'Ovalada', icon: <Circle className="mb-2 text-navy scale-x-125" /> },
+                  { id: 'triangulo' as PoolShapeType, label: 'Triángulo', icon: <Triangle className="mb-2 text-navy" /> },
+                  { id: 'l_shape' as PoolShapeType, label: 'Forma en L', icon: <Layers className="mb-2 text-navy" /> },
+                  { id: 'forma_t' as PoolShapeType, label: 'Forma T', icon: <Columns className="mb-2 text-navy -rotate-90" /> },
+                  { id: 'u_shape' as PoolShapeType, label: 'Forma U', icon: <Magnet className="mb-2 text-navy rotate-180" /> },
+                  { id: 'rinon' as PoolShapeType, label: 'Riñón', icon: <MousePointer2 className="mb-2 text-navy" /> },
+                  { id: 'romana' as PoolShapeType, label: 'Romana', icon: <Layout className="mb-2 text-navy" /> },
+                  { id: 'grecian' as PoolShapeType, label: 'Griega', icon: <Grid2X2 className="mb-2 text-navy rotate-45" /> },
+                  { id: 'teardrop' as PoolShapeType, label: 'Lágrima', icon: <Droplets className="mb-2 text-navy" /> },
+                  { id: 'yin_yang' as PoolShapeType, label: 'Yin Yang', icon: <Zap className="mb-2 text-navy" /> },
+                  { id: 'eight' as PoolShapeType, label: 'Forma 8', icon: <RotateCcw className="mb-2 text-navy rotate-90" /> },
+                ].map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setShape(item.id)}
+                    className={`p-3 border rounded-xl flex flex-col items-center justify-center text-center hover:bg-white transition ${
+                      shape === item.id ? 'border-cyan bg-white shadow ring-1 ring-cyan' : 'border-gray-200'
+                    }`}
+                  >
+                    {item.icon}
+                    <span className="text-xs font-medium">{item.label}</span>
+                  </button>
+                ))}
               </div>
             </div>
           )}
@@ -381,36 +447,77 @@ const CustomCalculator: React.FC = () => {
               <div className="bg-white p-4 rounded-xl shadow-sm space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-gray-500 uppercase mb-1">
-                    Largo Principal (m)
+                    {shape === 'cuadrada'
+                      ? 'Lado (m)'
+                      : shape === 'circular' || shape === 'yin_yang'
+                        ? 'Diámetro (m)'
+                        : 'Largo Principal (m)'}
                   </label>
                   <input
                     type="number"
-                    value={dims.largo}
-                    onChange={e => setDims({ ...dims, largo: parseFloat(e.target.value) })}
+                    step="0.5"
+                    value={
+                      shape === 'cuadrada'
+                        ? (dims.lado ?? dims.largo)
+                        : shape === 'circular' || shape === 'yin_yang'
+                          ? (dims.diametro ?? dims.ancho)
+                          : dims.largo
+                    }
+                    onChange={e => {
+                      const val = parseFloat(e.target.value) || 0;
+                      setDims(prev => ({
+                        ...prev,
+                        largo:
+                          shape === 'cuadrada' || shape === 'circular' || shape === 'yin_yang'
+                            ? prev.largo
+                            : val,
+                        largo1:
+                          shape === 'cuadrada' || shape === 'circular' || shape === 'yin_yang'
+                            ? prev.largo1
+                            : val,
+                        lado: shape === 'cuadrada' ? val : prev.lado,
+                        diametro: shape === 'circular' || shape === 'yin_yang' ? val : prev.diametro,
+                        base: shape === 'triangulo' ? val : prev.base,
+                        largo_total: shape === 'u_shape' ? val : prev.largo_total,
+                      }));
+                    }}
                     className="w-full p-2 border rounded font-bold"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">
-                    Ancho Principal (m)
-                  </label>
-                  <input
-                    type="number"
-                    value={dims.ancho}
-                    onChange={e => setDims({ ...dims, ancho: parseFloat(e.target.value) })}
-                    className="w-full p-2 border rounded font-bold"
-                  />
-                </div>
-                {shape === 'l_shape' && (
-                  <>
+                {shape !== 'cuadrada' && shape !== 'circular' && shape !== 'yin_yang' && (
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 uppercase mb-1">
+                      Ancho Principal (m)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={dims.ancho}
+                      onChange={e => {
+                        const val = parseFloat(e.target.value) || 0;
+                        setDims(prev => ({
+                          ...prev,
+                          ancho: val,
+                          ancho1: val,
+                          altura: shape === 'triangulo' ? val : prev.altura,
+                          ancho_externo: shape === 'u_shape' ? val : prev.ancho_externo,
+                        }));
+                      }}
+                      className="w-full p-2 border rounded font-bold"
+                    />
+                  </div>
+                )}
+                {(shape === 'l_shape' || shape === 'forma_t') && (
+                  <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block text-xs font-bold text-gray-500 uppercase mb-1">
                         Largo Extensión (m)
                       </label>
                       <input
                         type="number"
+                        step="0.5"
                         value={dims.largo2}
-                        onChange={e => setDims({ ...dims, largo2: parseFloat(e.target.value) })}
+                        onChange={e => setDims({ ...dims, largo2: parseFloat(e.target.value) || 0 })}
                         className="w-full p-2 border rounded font-bold"
                       />
                     </div>
@@ -420,12 +527,45 @@ const CustomCalculator: React.FC = () => {
                       </label>
                       <input
                         type="number"
+                        step="0.5"
                         value={dims.ancho2}
-                        onChange={e => setDims({ ...dims, ancho2: parseFloat(e.target.value) })}
+                        onChange={e => setDims({ ...dims, ancho2: parseFloat(e.target.value) || 0 })}
                         className="w-full p-2 border rounded font-bold"
                       />
                     </div>
-                  </>
+                  </div>
+                )}
+                {shape === 'u_shape' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-500 uppercase mb-1">
+                        Ancho Hueco (m)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={dims.ancho_interno ?? 3}
+                        onChange={e =>
+                          setDims({ ...dims, ancho_interno: parseFloat(e.target.value) || 0 })
+                        }
+                        className="w-full p-2 border rounded font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-500 uppercase mb-1">
+                        Largo Brazos (m)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={dims.altura_brazos ?? 5}
+                        onChange={e =>
+                          setDims({ ...dims, altura_brazos: parseFloat(e.target.value) || 0 })
+                        }
+                        className="w-full p-2 border rounded font-bold"
+                      />
+                    </div>
+                  </div>
                 )}
                 <div className="grid grid-cols-2 gap-2 pt-2 border-t">
                   <div>
@@ -473,6 +613,61 @@ const CustomCalculator: React.FC = () => {
                 selectedGroupId={selectedIds.grupoFiltracion}
                 onSelect={id => setSelectedIds({ ...selectedIds, grupoFiltracion: id })}
               />
+
+              {/* Skimmers adicionales */}
+              <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-3 shadow-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-navy">Skimmers adicionales</h4>
+                    <p className="text-xs text-gray-500">
+                      Añade skimmers extra sobre el equipo base ({activeSkimmerOption.precio.toLocaleString('es-ES')} €/ud)
+                    </p>
+                  </div>
+                  <span className="text-xs font-bold text-cyan bg-cyan/10 px-2 py-0.5 rounded whitespace-nowrap">
+                    +{costs.skimmers.toLocaleString('es-ES')} €
+                  </span>
+                </div>
+
+                {skimmerOptions.length > 1 && (
+                  <select
+                    value={activeSkimmerOption.id}
+                    onChange={e => setSelectedSkimmerId(e.target.value)}
+                    className="w-full p-2 border border-gray-200 rounded-lg text-xs font-medium text-navy bg-gray-50"
+                  >
+                    {skimmerOptions.map(sk => (
+                      <option key={sk.id} value={sk.id}>
+                        {sk.nombre} ({sk.precio > 0 ? `${sk.precio} €` : '85 €'})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-xs text-gray-600 font-medium">{activeSkimmerOption.nombre}</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setExtraSkimmers(prev => Math.max(0, prev - 1))}
+                      disabled={extraSkimmers === 0}
+                      aria-label="Restar skimmer adicional"
+                      className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-navy hover:bg-gray-50 disabled:opacity-35 disabled:cursor-not-allowed"
+                    >
+                      <Minus size={14} />
+                    </button>
+                    <span className="w-10 text-center text-sm font-bold text-navy">
+                      +{extraSkimmers}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setExtraSkimmers(prev => Math.min(10, prev + 1))}
+                      aria-label="Añadir skimmer adicional"
+                      className="w-8 h-8 rounded-lg border border-cyan bg-cyan/10 flex items-center justify-center text-navy hover:bg-cyan/20"
+                    >
+                      <Plus size={14} />
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
@@ -655,42 +850,61 @@ const CustomCalculator: React.FC = () => {
         </div>
 
         {/* RIGHT: 2D BLUEPRINT & STATS */}
-        <div className="w-full lg:w-1/6 border-l border-gray-200 bg-white p-4 flex flex-col overflow-y-auto">
+        <div className="w-full lg:w-72 shrink-0 border-l border-gray-200 bg-white p-4 flex flex-col overflow-y-auto">
           <h4 className="text-xs font-bold text-gray-400 uppercase mb-2">Plano Técnico</h4>
           <div className="border border-gray-100 rounded-lg mb-4 bg-white">
             <Pool2DBlueprint shape={shape} dims={dims} />
           </div>
 
           <h4 className="text-xs font-bold text-gray-400 uppercase mb-2">Métricas</h4>
-          <div className="bg-blue-50 p-3 rounded-lg space-y-2 mb-4">
-            <div className="flex justify-between text-sm">
-              <span>Volumen</span> <span className="font-bold">{metrics.volume} m³</span>
+          <div className="bg-blue-50 p-3.5 rounded-lg space-y-2.5 mb-4">
+            <div className="flex justify-between items-center gap-3 text-sm">
+              <span className="text-slate-600">Volumen</span>
+              <span className="font-bold text-navy whitespace-nowrap">{metrics.volume} m³</span>
             </div>
-            <div className="flex justify-between text-sm">
-              <span>Superficie</span> <span className="font-bold">{metrics.area} m²</span>
+            <div className="flex justify-between items-center gap-3 text-sm">
+              <span className="text-slate-600">Superficie</span>
+              <span className="font-bold text-navy whitespace-nowrap">{metrics.area} m²</span>
             </div>
-            <div className="flex justify-between text-sm">
-              <span>Perímetro</span> <span className="font-bold">{metrics.perimeter} ml</span>
+            <div className="flex justify-between items-center gap-3 text-sm">
+              <span className="text-slate-600">Perímetro</span>
+              <span className="font-bold text-navy whitespace-nowrap">{metrics.perimeter} ml</span>
             </div>
           </div>
 
           <h4 className="text-xs font-bold text-gray-400 uppercase mb-2">Costes</h4>
-          <div className="space-y-1 text-xs">
-            <div className="flex justify-between">
-              <span>Estructura</span> <span>{costs.vaso.toFixed(0)}€</span>
+          <div className="space-y-1.5 text-xs">
+            <div className="flex justify-between items-center gap-2">
+              <span className="text-slate-600">Estructura</span>
+              <span className="font-semibold text-navy whitespace-nowrap">
+                {costs.vaso.toFixed(0)}€
+              </span>
             </div>
-            <div className="flex justify-between">
-              <span>Filtración</span> <span>{costs.equipamiento.toFixed(0)}€</span>
+            <div className="flex justify-between items-center gap-2">
+              <span className="text-slate-600">Filtración</span>
+              <span className="font-semibold text-navy whitespace-nowrap">
+                {costs.equipamiento.toFixed(0)}€
+              </span>
             </div>
-            <div className="flex justify-between">
-              <span>Acabados</span>{' '}
-              <span>{(costs.recubrimiento + costs.coronacion).toFixed(0)}€</span>
+            {extraSkimmers > 0 && (
+              <div className="flex justify-between items-center gap-2 text-[11px] text-cyan-800 pl-2">
+                <span>Skimmers extra (+{extraSkimmers})</span>
+                <span className="font-semibold whitespace-nowrap">
+                  +{costs.skimmers.toFixed(0)}€
+                </span>
+              </div>
+            )}
+            <div className="flex justify-between items-center gap-2">
+              <span className="text-slate-600">Acabados</span>
+              <span className="font-semibold text-navy whitespace-nowrap">
+                {(costs.recubrimiento + costs.coronacion).toFixed(0)}€
+              </span>
             </div>
           </div>
           <div className="mt-auto pt-4 border-t">
             <div className="text-xs text-gray-500 text-right">Total Estimado</div>
             <div className="text-2xl font-bold text-navy text-right">
-              {costs.total.toLocaleString()} €
+              {costs.total.toLocaleString('es-ES')} €
             </div>
           </div>
         </div>

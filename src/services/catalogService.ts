@@ -45,6 +45,7 @@ class CatalogService {
             unidad: data.unidad || 'ud',
             precio:
               data.precio ??
+              data.precio_base ??
               data.price ??
               data.precioM2 ??
               data.precioML ??

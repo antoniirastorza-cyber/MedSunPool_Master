@@ -906,6 +906,7 @@ export interface MetodoPago {
   activo: boolean;
   porDefecto?: boolean;
   porcentaje?: number;
+  orden?: number;
 }
 
 export interface PrecioBaseVaso {

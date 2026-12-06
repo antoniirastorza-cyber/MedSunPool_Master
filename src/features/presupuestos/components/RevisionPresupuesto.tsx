@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { getMetodosPago } from '../../../services/configuracionService';
+import { MetodoPago } from '../../../types';
 import { usePresupuestos } from '../context/PresupuestosContext';
 import { CalidadPresupuesto } from '../types/presupuestos';
 import { normalizePoolDimensions } from '../utils/presupuestoAdapter';
@@ -19,6 +21,13 @@ const RevisionPresupuesto: React.FC = () => {
   } = usePresupuestos();
   const [status, setStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [metodosPago, setMetodosPago] = useState<MetodoPago[]>([]);
+
+  useEffect(() => {
+    getMetodosPago()
+      .then(list => setMetodosPago(list.filter(m => m.activo !== false)))
+      .catch(() => setMetodosPago([]));
+  }, []);
 
   const {
     piscina,
@@ -386,6 +395,29 @@ const RevisionPresupuesto: React.FC = () => {
               </div>
             </div>
           </section>
+
+          {metodosPago.length > 0 && (
+            <section className="bg-blue-50/50 border border-blue-100 rounded-xl p-5">
+              <h4 className="text-sm font-bold text-gray-800 mb-3">
+                Condiciones y Métodos de Pago
+              </h4>
+              <ol className="space-y-1.5 text-sm text-gray-700 list-decimal list-inside">
+                {metodosPago.map((mp, idx) => (
+                  <li key={mp.id || `${mp.nombre}-${idx}`}>
+                    <span className="font-semibold text-navy">{mp.nombre}</span>
+                    {mp.porcentaje ? (
+                      <span className="ml-1 text-xs font-medium text-cyan-800">
+                        ({mp.porcentaje}%)
+                      </span>
+                    ) : null}
+                    {mp.descripcion ? (
+                      <span className="text-gray-500"> — {mp.descripcion}</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
 
           {saveMessage && (
             <div

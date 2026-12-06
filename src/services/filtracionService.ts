@@ -284,3 +284,57 @@ export const getComponentesFiltracion = async (
     return [];
   }
 };
+
+export interface SkimmerCatalogOption {
+  id: string;
+  nombre: string;
+  precio: number;
+}
+
+export const extractSkimmerCatalogOptions = (
+  sources: Array<{
+    id?: string;
+    nombre?: string;
+    tipo?: string;
+    categoria?: string;
+    categoria_nombre?: string;
+    precio?: number;
+    precio_base?: number;
+    precioBase?: number;
+  }>
+): SkimmerCatalogOption[] => {
+  const seen = new Map<string, SkimmerCatalogOption>();
+  for (const item of sources || []) {
+    const label = `${item.nombre || ''} ${item.tipo || ''} ${item.categoria || ''} ${item.categoria_nombre || ''}`;
+    if (!/skimmer/i.test(label)) continue;
+    const id = item.id || item.nombre || 'skimmer';
+    const rawPrice =
+      typeof item.precio_base === 'number'
+        ? item.precio_base
+        : typeof item.precioBase === 'number'
+          ? item.precioBase
+          : typeof item.precio === 'number'
+            ? item.precio
+            : 0;
+    const prev = seen.get(id);
+    if (!prev || (prev.precio <= 0 && rawPrice > 0)) {
+      seen.set(id, {
+        id,
+        nombre: item.nombre || 'Skimmer',
+        precio: Math.max(0, rawPrice),
+      });
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => a.precio - b.precio);
+};
+
+export const calculateExtraSkimmersCost = (
+  extraSkimmersCount: number,
+  unitPrice: number
+): number => {
+  const safeCount = Number.isFinite(extraSkimmersCount)
+    ? Math.max(0, Math.floor(extraSkimmersCount))
+    : 0;
+  const safePrice = Number.isFinite(unitPrice) ? Math.max(0, unitPrice) : 0;
+  return Number((safeCount * safePrice).toFixed(2));
+};

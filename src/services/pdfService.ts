@@ -4,10 +4,12 @@ import {
   BusinessInsights,
   ConfiguracionGeneral,
   Manual,
+  MetodoPago,
   PiscinaPersonalizadaPayload,
   Product,
   UnifiedCatalogItem,
 } from '../types';
+import { sortMetodosPago } from './configuracionService';
 
 // Helper to format currency
 const fmt = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
@@ -64,7 +66,8 @@ const resolveProjectImageForPdf = async (
 export const generateQuotePDF = async (
   quote: PiscinaPersonalizadaPayload,
   config: ConfiguracionGeneral,
-  items: UnifiedCatalogItem[]
+  items: UnifiedCatalogItem[],
+  metodosPago: MetodoPago[] = []
 ) => {
   const doc = new jsPDF();
   const primaryColor = '#1B3A5F'; // Navy
@@ -368,11 +371,13 @@ export const generateQuotePDF = async (
   doc.text(fmt(finalTotal), 195, totalsY, { align: 'right' });
   const finalY = totalsY;
 
+  let nextSectionY = finalY + 12;
+
   // --- 5.1 Visualización del Proyecto (si existe) ---
   if (quote.imagenProyectoUrl) {
     const projectImg = await resolveProjectImageForPdf(quote.imagenProyectoUrl);
     if (projectImg) {
-      let imgSectionY = finalY + 14;
+      let imgSectionY = nextSectionY;
       if (imgSectionY > 180) {
         doc.addPage();
         imgSectionY = 20;
@@ -395,27 +400,66 @@ export const generateQuotePDF = async (
 
       doc.addImage(projectImg.dataUrl, projectImg.format, 15, imgSectionY + 5, drawW, drawH);
       doc.setTextColor(0, 0, 0);
+      nextSectionY = imgSectionY + 5 + drawH + 10;
     }
   }
 
   // --- 5.2 Attached Catalogs Section (Phase D) ---
   if (quote.catalogosIncluidosIds && quote.catalogosIncluidosIds.length > 0) {
-    const catY = finalY + 40;
+    if (nextSectionY > 250) {
+      doc.addPage();
+      nextSectionY = 20;
+    }
     doc.setFontSize(11);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(primaryColor);
-    doc.text('DOCUMENTACIÓN ADJUNTA', 15, catY);
+    doc.text('DOCUMENTACIÓN ADJUNTA', 15, nextSectionY);
 
     doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(0, 0, 255); // Blue links
 
-    const currentY = catY + 7;
     doc.text(
       `Se han adjuntado ${quote.catalogosIncluidosIds.length} catálogos técnicos al email.`,
       15,
-      currentY
+      nextSectionY + 7
     );
+    doc.setTextColor(0, 0, 0);
+    nextSectionY += 16;
+  }
+
+  // --- 5.3 Condiciones y Métodos de Pago (ordenados por campo 'orden') ---
+  const activePaymentMethods = sortMetodosPago(
+    (metodosPago || []).filter(mp => mp.activo !== false)
+  );
+  if (activePaymentMethods.length > 0) {
+    if (nextSectionY > 240) {
+      doc.addPage();
+      nextSectionY = 20;
+    }
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(primaryColor);
+    doc.text('CONDICIONES Y MÉTODOS DE PAGO', 15, nextSectionY);
+    nextSectionY += 6;
+
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(50, 50, 50);
+
+    for (let i = 0; i < activePaymentMethods.length; i++) {
+      const mp = activePaymentMethods[i];
+      const pct = mp.porcentaje ? ` (${mp.porcentaje}%)` : '';
+      const desc = mp.descripcion ? `: ${mp.descripcion}` : '';
+      const lineText = `${i + 1}. ${mp.nombre}${pct}${desc}`;
+      const wrapped = doc.splitTextToSize(lineText, 180);
+      if (nextSectionY + wrapped.length * 4.5 > 270) {
+        doc.addPage();
+        nextSectionY = 20;
+      }
+      doc.text(wrapped, 15, nextSectionY);
+      nextSectionY += wrapped.length * 4.5 + 1.5;
+    }
     doc.setTextColor(0, 0, 0);
   }
 

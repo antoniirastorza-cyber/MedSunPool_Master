@@ -1,7 +1,12 @@
-import { Info, Package } from 'lucide-react';
+import { AlertTriangle, Info, Package } from 'lucide-react';
 import React, { useEffect } from 'react';
 import { getRecommendedGroup } from '../../services/filtracionService';
 import { GrupoFiltracion, UnifiedCatalogItem } from '../../types';
+
+export function isGroupCompatibleForVolume(group: GrupoFiltracion, volume: number): boolean {
+  if (!Number.isFinite(volume) || volume <= 0) return true;
+  return volume >= group.volumenMin && volume <= group.volumenMax;
+}
 
 interface Props {
   volume: number;
@@ -21,12 +26,12 @@ const FiltrationGroupSelector: React.FC<Props> = ({
   const recommended = getRecommendedGroup(groups, volume);
   const selected = groups.find(g => g.id === selectedGroupId);
 
-  // Auto-select recommended if nothing selected or volume changes drastically (optional logic, keeping simple for now)
+  // Auto-select recommended if nothing selected yet
   useEffect(() => {
     if (recommended && !selectedGroupId) {
       onSelect(recommended.id!);
     }
-  }, [recommended, selectedGroupId]);
+  }, [recommended?.id, selectedGroupId]);
 
   const getProductName = (id?: string) => {
     if (!id) return 'Genérico';
@@ -34,18 +39,32 @@ const FiltrationGroupSelector: React.FC<Props> = ({
     return item ? item.nombre : id;
   };
 
+  const selectedIsOutOfRange =
+    Boolean(selected) && volume > 0 && !isGroupCompatibleForVolume(selected!, volume);
+
   return (
     <div className="space-y-6">
-      {/* 1. Recommendation Banner */}
+      {/* 1. Recommendation / Warning Banners */}
       {recommended && (
         <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-start gap-3">
-          <Info className="text-blue-500 mt-0.5" size={20} />
+          <Info className="text-blue-500 mt-0.5 shrink-0" size={20} />
           <div>
             <h4 className="font-bold text-blue-900 text-sm">Recomendación Técnica</h4>
             <p className="text-blue-700 text-xs">
-              Para un volumen de <b>{volume} m³</b>, recomendamos el <b>{recommended.nombre}</b> (
-              {recommended.numero}).
+              Para un volumen de <b>{volume} m³</b>, recomendamos el <b>{recommended.nombre}</b>
+              {recommended.numero ? ` (${recommended.numero})` : ''}.
             </p>
+          </div>
+        </div>
+      )}
+
+      {selectedIsOutOfRange && selected && (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 flex items-start gap-3">
+          <AlertTriangle className="text-amber-600 mt-0.5 shrink-0" size={18} />
+          <div className="text-xs text-amber-900">
+            <span className="font-bold">Selección fuera de rango recomendado:</span> este grupo
+            está dimensionado para <b>{selected.volumenMin}-{selected.volumenMax} m³</b> y tu
+            piscina tiene <b>{volume} m³</b>. Puedes mantener esta elección si lo deseas.
           </div>
         </div>
       )}
@@ -55,19 +74,25 @@ const FiltrationGroupSelector: React.FC<Props> = ({
         {groups.map(group => {
           const isRec = recommended?.id === group.id;
           const isSel = selectedGroupId === group.id;
-          const isCompatible = volume >= group.volumenMin && volume <= group.volumenMax;
-          const isBlocked = !isCompatible; // Strict validation
+          const isCompatible = isGroupCompatibleForVolume(group, volume);
 
           return (
             <div
               key={group.id}
               onClick={() => {
-                if (!isBlocked) onSelect(group.id!);
+                if (group.id) onSelect(group.id);
               }}
               className={`
-                            relative border rounded-xl p-4 transition-all
-                            ${isBlocked ? 'opacity-50 cursor-not-allowed bg-gray-100 border-gray-200' : 'cursor-pointer'}
-                            ${isSel ? 'border-cyan bg-cyan/5 ring-1 ring-cyan' : isBlocked ? '' : 'border-gray-200 bg-white hover:border-cyan/50'}
+                            relative border rounded-xl p-4 transition-all cursor-pointer
+                            ${
+                              isSel
+                                ? isCompatible
+                                  ? 'border-cyan bg-cyan/5 ring-1 ring-cyan'
+                                  : 'border-amber-400 bg-amber-50/40 ring-1 ring-amber-400'
+                                : isCompatible
+                                  ? 'border-gray-200 bg-white hover:border-cyan/50'
+                                  : 'border-amber-200/80 bg-white hover:border-amber-400'
+                            }
                         `}
             >
               {isRec && (
@@ -75,9 +100,9 @@ const FiltrationGroupSelector: React.FC<Props> = ({
                   RECOMENDADO
                 </span>
               )}
-              {isBlocked && (
-                <span className="absolute -top-2.5 right-4 bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-sm">
-                  INCOMPATIBLE
+              {!isCompatible && (
+                <span className="absolute -top-2.5 right-4 bg-amber-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-sm">
+                  Recomendado para {group.volumenMin}-{group.volumenMax} m³
                 </span>
               )}
 
@@ -131,12 +156,14 @@ const FiltrationGroupSelector: React.FC<Props> = ({
                   <span className="bg-white border border-gray-300 w-6 h-6 flex items-center justify-center rounded-full text-xs font-bold text-gray-600">
                     {comp.cantidad}
                   </span>
-                  <div>
-                    <span className="font-bold text-gray-700 block">{comp.tipo}</span>
-                    <span className="text-xs text-gray-500">
-                      {getProductName(comp.productoId || comp.componenteId)}
-                    </span>
-                  </div>
+                    <div>
+                      <span className="font-bold text-gray-700 block">{comp.tipo}</span>
+                      <span className="text-xs text-gray-500">
+                        {getProductName(
+                          (comp as any).componente_id || comp.productoId || comp.componenteId
+                        )}
+                      </span>
+                    </div>
                 </div>
               </div>
             ))}
