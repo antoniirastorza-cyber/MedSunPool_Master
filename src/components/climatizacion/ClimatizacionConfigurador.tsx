@@ -24,6 +24,12 @@ const ClimatizacionConfigurador: React.FC<ClimatizacionConfiguradorProps> = ({
   const [tipoPreferido, setTipoPreferido] = useState<TipoSistemaClimatizacion>('hibrido');
   const [gamaPreferida, setGamaPreferida] = useState<GamaClimatizacion | undefined>(undefined); // Undefined = auto
 
+  useEffect(() => {
+    if (Number.isFinite(volumenInicialM3) && volumenInicialM3 > 0) {
+      setVolumen(volumenInicialM3);
+    }
+  }, [volumenInicialM3]);
+
   // Data State
   const [config, setConfig] = useState<ConfiguracionClimatizacion | null>(null);
   const [presupuesto, setPresupuesto] = useState<LineaClimatizacion | null>(null);

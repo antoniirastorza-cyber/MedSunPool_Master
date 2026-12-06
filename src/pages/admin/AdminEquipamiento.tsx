@@ -1,5 +1,6 @@
 import { Droplets, Lightbulb, Package, Settings, Sparkles } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 // Imports of existing administrative components
 import AdminIluminacion from '../../components/admin/AdminIluminacion';
 import AdminLimpieza from '../../components/admin/AdminLimpieza';
@@ -11,17 +12,40 @@ import EquipamientoBasicoManager from './EquipamientoBasicoManager';
 
 import { obtenerBombasValidas } from '../../services/componentesService';
 
+type AdminEquipTab =
+  | 'grupos'
+  | 'basico'
+  | 'iluminacion'
+  | 'limpieza'
+  | 'tratamiento'
+  | 'extra'
+  | 'otros_accesorios'
+  | 'otros';
+
+const VALID_TABS: AdminEquipTab[] = [
+  'grupos',
+  'basico',
+  'iluminacion',
+  'limpieza',
+  'tratamiento',
+  'extra',
+  'otros_accesorios',
+  'otros',
+];
+
 const AdminEquipamiento: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<
-    | 'grupos'
-    | 'basico'
-    | 'iluminacion'
-    | 'limpieza'
-    | 'tratamiento'
-    | 'extra'
-    | 'otros_accesorios'
-    | 'otros'
-  >('grupos');
+  const [searchParams] = useSearchParams();
+  const initialTabParam = searchParams.get('tab') as AdminEquipTab | null;
+  const [activeTab, setActiveTab] = useState<AdminEquipTab>(
+    initialTabParam && VALID_TABS.includes(initialTabParam) ? initialTabParam : 'grupos'
+  );
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab') as AdminEquipTab | null;
+    if (tabParam && VALID_TABS.includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, [searchParams]);
 
   // --- Estado para Validación Estricta ---
   const [volumePiscina, setVolumePiscina] = useState(0);

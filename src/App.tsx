@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { HashRouter, Route, Routes } from 'react-router-dom';
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import Header from './components/layout/Header';
 import Sidebar from './components/layout/Sidebar';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -339,24 +339,7 @@ const App: React.FC = () => {
             }
           />
 
-          <Route
-            path="/configurador-pro"
-            element={
-              <ProtectedRoute>
-                <Layout>
-                  <div className="w-full space-y-4">
-                    <h1 className="text-2xl font-bold text-navy">Configurador Pro 3D (Beta)</h1>
-                    <div className="bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden">
-                      <ConfiguradorPro
-                        initialData={{}}
-                        onSave={(data) => console.log('Saved from standalone:', data)}
-                      />
-                    </div>
-                  </div>
-                </Layout>
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/configurador-pro" element={<Navigate to="/presupuestos" replace />} />
 
           {/* Phase 6 Routes */}
           <Route
@@ -416,29 +399,9 @@ const App: React.FC = () => {
             }
           />
 
-          {/* Phase 9 Route */}
-          <Route
-            path="/project-media"
-            element={
-              <ProtectedRoute>
-                <Layout>
-                  <ProjectMediaHub />
-                </Layout>
-              </ProtectedRoute>
-            }
-          />
-
-          {/* Phase 10 Routes */}
-          <Route
-            path="/quotes"
-            element={
-              <ProtectedRoute>
-                <Layout>
-                  <QuoteManager />
-                </Layout>
-              </ProtectedRoute>
-            }
-          />
+          {/* Redirecciones suaves de rutas legacy/obsoletas */}
+          <Route path="/project-media" element={<Navigate to="/presupuestos" replace />} />
+          <Route path="/quotes" element={<Navigate to="/admin/presupuestos" replace />} />
 
           <Route
             path="/resources"
@@ -474,49 +437,10 @@ const App: React.FC = () => {
             }
           />
 
-          <Route
-            path="/live"
-            element={
-              <ProtectedRoute>
-                <Layout>
-                  <LiveAssistant />
-                </Layout>
-              </ProtectedRoute>
-            }
-          />
-
-          <Route
-            path="/locations"
-            element={
-              <ProtectedRoute>
-                <Layout>
-                  <LocationFinder />
-                </Layout>
-              </ProtectedRoute>
-            }
-          />
-
-          <Route
-            path="/chat"
-            element={
-              <ProtectedRoute>
-                <Layout>
-                  <ChatBot />
-                </Layout>
-              </ProtectedRoute>
-            }
-          />
-          {/* Climatization Tool */}
-          <Route
-            path="/climatizacion"
-            element={
-              <ProtectedRoute>
-                <Layout>
-                  <ClimatizacionBuilder />
-                </Layout>
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/live" element={<Navigate to="/" replace />} />
+          <Route path="/locations" element={<Navigate to="/" replace />} />
+          <Route path="/chat" element={<Navigate to="/" replace />} />
+          <Route path="/climatizacion" element={<Navigate to="/presupuestos" replace />} />
 
           {/* --- RUTAS NUEVO MÓDULO PRESUPUESTOS V3 --- */}
           <Route

@@ -13,12 +13,14 @@ interface IluminacionConfiguradorProps {
   largo?: number;
   ancho?: number;
   onLineaGenerada?: (linea: LineaIluminacion) => void;
+  onSave?: (linea: LineaIluminacion) => void;
 }
 
 const IluminacionConfigurador: React.FC<IluminacionConfiguradorProps> = ({
   largo: initialLargo,
   ancho: initialAncho,
   onLineaGenerada,
+  onSave,
 }) => {
   // Form State
   const [largo, setLargo] = useState(initialLargo || 8);
@@ -26,6 +28,14 @@ const IluminacionConfigurador: React.FC<IluminacionConfiguradorProps> = ({
   const [gama, setGama] = useState<GamaIluminacion>('media');
   const [tipoLuz, setTipoLuz] = useState<TipoIluminacion>('rgb');
   const [cantidadFocos, setCantidadFocos] = useState(3);
+
+  useEffect(() => {
+    if (typeof initialLargo === 'number' && initialLargo > 0) setLargo(initialLargo);
+    if (typeof initialAncho === 'number' && initialAncho > 0) setAncho(initialAncho);
+    if (initialLargo && initialAncho) {
+      setCantidadFocos(iluminacionService.calcularCantidadFocos(initialLargo, initialAncho));
+    }
+  }, [initialLargo, initialAncho]);
 
   // Data State
   const [sistemas, setSistemas] = useState<SistemaIluminacion[]>([]);
@@ -356,6 +366,16 @@ const IluminacionConfigurador: React.FC<IluminacionConfiguradorProps> = ({
                   {linea.calculos.consumo_estimado_anual_kwh} kWh/año ≈{' '}
                   {linea.calculos.coste_electricidad_anual}€/año
                 </div>
+              )}
+
+              {onSave && (
+                <button
+                  type="button"
+                  onClick={() => onSave(linea)}
+                  className="mt-4 w-full py-3 bg-cyan text-white rounded-lg font-bold hover:bg-[#138496] shadow-md transition-colors"
+                >
+                  Añadir al Presupuesto
+                </button>
               )}
             </div>
           </div>

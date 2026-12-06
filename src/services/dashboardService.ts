@@ -1,9 +1,12 @@
 import { collection, getCountFromServer, getDocs, query, where } from 'firebase/firestore';
 import { FIRESTORE_COLLECTIONS } from '../constants/firestore';
+import {
+  computeReportingKPIs,
+  normalizeQuoteForReporting,
+} from '../features/presupuestos/utils/kpiHelpers';
 import { getAuditLogs } from './auditoriaService';
 import { auth, db } from './firebase';
 
-// Helper to get current user context if not passed
 const getCurrentUserId = () => auth.currentUser?.uid;
 const getCurrentUserEmail = () => auth.currentUser?.email;
 
@@ -39,26 +42,19 @@ export interface QuoteSummary {
   status: string;
 }
 
-// --- REAL DATA GENERATORS ---
+// --- REAL DATA GENERATORS (V3 + Legacy Compatible) ---
 
 export const getAdminData = async () => {
   try {
-    // 1. Fetch Quotes for metrics (collection 'presupuestos')
     const quotesSnap = await getDocs(collection(db, FIRESTORE_COLLECTIONS.PRESUPUESTOS));
-    const quotes = quotesSnap.docs.map(d => d.data() as any);
+    const normalizedQuotes = quotesSnap.docs.map(d =>
+      normalizeQuoteForReporting(d.data(), d.id)
+    );
+    const { kpis } = computeReportingKPIs(normalizedQuotes);
 
-    // Calcular valor total seguro
-    const totalValue: number = quotes.reduce((acc: number, q: any) => {
-      const val = q.costes && typeof q.costes.total === 'number' ? q.costes.total : 0;
-      return acc + val;
-    }, 0);
-
-    // 2. Fetch Users count
     const usersSnap = await getCountFromServer(collection(db, FIRESTORE_COLLECTIONS.USUARIOS));
     const activeUsers = usersSnap.data().count;
 
-    // 3. Fetch ALL Products count (Catalog + Coatings + Copings)
-    // Usamos getCountFromServer para optimizar lecturas
     const prodsCount = (
       await getCountFromServer(collection(db, FIRESTORE_COLLECTIONS.PRODUCTOS))
     ).data().count;
@@ -71,19 +67,16 @@ export const getAdminData = async () => {
 
     const totalCatalogItems = prodsCount + coatingsCount + copingsCount;
 
-    // 4. Alerts Logic
     const alerts: DashboardAlert[] = [];
-    const pendingQuotes = quotes.filter((q: any) => q.estado === 'Pendiente').length;
-    if (pendingQuotes > 0) {
+    if (kpis.pendientesRevision > 0) {
       alerts.push({
-        id: '1',
+        id: 'pending-review',
         type: 'warning',
-        message: `${pendingQuotes} Presupuestos requieren aprobación`,
+        message: `${kpis.pendientesRevision} Presupuesto(s) pendientes de revisión/aprobación`,
         date: 'Hoy',
       });
     }
 
-    // 5. Activity from Auditoria
     const auditLogs = await getAuditLogs(5);
     const activity: ActivityLog[] = auditLogs.map(log => {
       let dateStr = 'N/A';
@@ -102,17 +95,23 @@ export const getAdminData = async () => {
 
     return {
       metrics: [
-        { label: 'Presupuestos', value: quotes.length, icon: 'file' },
+        { label: 'Presupuestos', value: kpis.total, icon: 'file' },
         {
           label: 'Valor Total',
-          value: `${totalValue.toLocaleString('es-ES', { maximumFractionDigits: 0 })}€`,
-          trend: 'Acumulado',
+          value: `${kpis.valorTotalPresupuestado.toLocaleString('es-ES', {
+            maximumFractionDigits: 0,
+          })}€`,
+          trend: 'Acumulado V3',
           trendUp: true,
           icon: 'euro',
         },
         { label: 'Usuarios', value: activeUsers, icon: 'users' },
-        { label: 'Productos', value: totalCatalogItems, icon: 'box' }, // Suma total
-        { label: 'Tasa Conv.', value: 'N/A', icon: 'percent' },
+        { label: 'Productos', value: totalCatalogItems, icon: 'box' },
+        {
+          label: 'Tasa Aprob.',
+          value: kpis.enviados > 0 ? `${kpis.acceptanceRate.toFixed(0)}%` : '0%',
+          icon: 'percent',
+        },
       ],
       alerts,
       activity,
@@ -125,35 +124,42 @@ export const getAdminData = async () => {
 
 export const getManagerData = async () => {
   try {
-    // Fetch Pending Quotes
-    const q = query(
-      collection(db, FIRESTORE_COLLECTIONS.PRESUPUESTOS),
-      where('estado', 'in', ['Pendiente', 'En Revisión'])
-    );
-    const snap = await getDocs(q);
-    const pendingQuotes: QuoteSummary[] = snap.docs.map(d => {
-      const data = d.data() as any;
-      return {
-        id: d.id,
-        clientName: data.clienteNombre || 'Cliente',
-        date: data.fecha?.seconds
-          ? new Date(data.fecha.seconds * 1000).toLocaleDateString()
-          : 'N/A',
-        total: `${(data.costes?.total || 0).toLocaleString()}€`,
-        status: data.estado,
-      };
-    });
+    const snap = await getDocs(collection(db, FIRESTORE_COLLECTIONS.PRESUPUESTOS));
+    const normalized = snap.docs
+      .map(d => normalizeQuoteForReporting(d.data(), d.id))
+      .sort((a, b) => b.fechaDate.getTime() - a.fechaDate.getTime());
 
-    // Simple Metrics
+    const pendingNormalized = normalized.filter(q => q.estadoNormalizado === 'EN_REVISION');
+    const approvedNormalized = normalized.filter(q => q.estadoNormalizado === 'APROBADO');
+
+    const pendingQuotes: QuoteSummary[] = pendingNormalized.map(q => ({
+      id: q.id,
+      clientName: q.clienteNombre,
+      date: q.fechaDate.toLocaleDateString('es-ES'),
+      total: `${q.total.toLocaleString('es-ES', { maximumFractionDigits: 0 })}€`,
+      status: q.estadoRaw,
+    }));
+
     return {
       metrics: [
+        {
+          label: 'Total Presupuestos',
+          value: normalized.length,
+          icon: 'file-text',
+        },
         {
           label: 'Pend. Revisión',
           value: pendingQuotes.length,
           color: pendingQuotes.length > 0 ? 'orange' : 'green',
           icon: 'alert-circle',
         },
-        { label: 'Equipo Ventas', value: 'Ver', icon: 'users' }, // Placeholder link
+        {
+          label: 'Aprobados',
+          value: approvedNormalized.length,
+          color: 'green',
+          icon: 'check-circle',
+        },
+        { label: 'Equipo Ventas', value: 'Ver', icon: 'users' },
       ],
       pendingQuotes,
     };
@@ -168,34 +174,27 @@ export const getSalesData = async () => {
   if (!uid) return null;
 
   try {
-    // Fetch My Quotes
-    const q = query(
-      collection(db, FIRESTORE_COLLECTIONS.PRESUPUESTOS),
-      where('usuarioId', '==', uid)
-    );
-    const snap = await getDocs(q);
-    const myQuotes = snap.docs.map(d => d.data() as any);
+    const snap = await getDocs(collection(db, FIRESTORE_COLLECTIONS.PRESUPUESTOS));
+    const myQuotes = snap.docs
+      .map(d => ({ id: d.id, raw: d.data() as any }))
+      .filter(
+        ({ raw }) =>
+          raw.vendedorId === uid || raw.usuarioId === uid || raw.userId === uid
+      )
+      .map(({ id, raw }) => normalizeQuoteForReporting(raw, id))
+      .sort((a, b) => b.fechaDate.getTime() - a.fechaDate.getTime());
 
-    const totalSales: number = myQuotes
-      .filter((q: any) => ['Aprobado', 'Enviado', 'Aceptado Cliente'].includes(q.estado))
-      .reduce((acc: number, q: any) => acc + (Number(q.costes?.total) || 0), 0);
+    const totalSales = myQuotes
+      .filter(q => ['APROBADO', 'ENVIADO'].includes(q.estadoNormalizado))
+      .reduce((acc, q) => acc + q.total, 0);
 
-    const recentQuotes: QuoteSummary[] = myQuotes
-      .sort((a: any, b: any) => {
-        const timeA = a.fecha && typeof a.fecha.seconds === 'number' ? Number(a.fecha.seconds) : 0;
-        const timeB = b.fecha && typeof b.fecha.seconds === 'number' ? Number(b.fecha.seconds) : 0;
-        return timeB - timeA;
-      })
-      .slice(0, 5)
-      .map((data: any) => ({
-        id: data.id || 'ID',
-        clientName: data.clienteNombre,
-        date: data.fecha?.seconds
-          ? new Date(data.fecha.seconds * 1000).toLocaleDateString()
-          : 'N/A',
-        total: `${(data.costes?.total || 0).toLocaleString()}€`,
-        status: data.estado,
-      }));
+    const recentQuotes: QuoteSummary[] = myQuotes.slice(0, 5).map(q => ({
+      id: q.id,
+      clientName: q.clienteNombre,
+      date: q.fechaDate.toLocaleDateString('es-ES'),
+      total: `${q.total.toLocaleString('es-ES', { maximumFractionDigits: 0 })}€`,
+      status: q.estadoRaw,
+    }));
 
     return {
       target: {
@@ -207,7 +206,7 @@ export const getSalesData = async () => {
         { label: 'Mis Presupuestos', value: myQuotes.length, icon: 'file' },
         {
           label: 'Cerrados',
-          value: myQuotes.filter((q: any) => q.estado === 'Aceptado Cliente').length,
+          value: myQuotes.filter(q => q.estadoNormalizado === 'APROBADO').length,
           icon: 'check-circle',
         },
       ],
@@ -224,8 +223,6 @@ export const getClientData = async () => {
   if (!email) return null;
 
   try {
-    // Simple match by email for now. In prod, link by uid is better.
-    // Also checking user doc to get assigned sales rep.
     const qQuotes = query(
       collection(db, FIRESTORE_COLLECTIONS.PRESUPUESTOS),
       where('clienteEmail', '==', email)
@@ -233,24 +230,16 @@ export const getClientData = async () => {
     const snapQuotes = await getDocs(qQuotes);
 
     const quotes: QuoteSummary[] = snapQuotes.docs.map(d => {
-      const data = d.data() as any;
+      const nq = normalizeQuoteForReporting(d.data(), d.id);
       return {
-        id: d.id,
-        clientName: data.clienteNombre,
-        date: data.fecha?.seconds
-          ? new Date(data.fecha.seconds * 1000).toLocaleDateString()
-          : 'N/A',
-        status: data.estado,
+        id: nq.id,
+        clientName: nq.clienteNombre,
+        date: nq.fechaDate.toLocaleDateString('es-ES'),
+        status: nq.estadoRaw,
       };
     });
 
-    // Get Sales Rep Info
     const salesRep = { name: 'MedSunPool', email: 'info@medsunpool.com', phone: '' };
-    const uid = getCurrentUserId();
-    if (uid) {
-      // Logic to fetch sales rep info if assigned...
-    }
-
     return {
       quotes,
       salesRep,

@@ -120,7 +120,7 @@ const AdminDashboard: React.FC = () => {
           {/* Quick Actions */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <Link
-              to="/designer"
+              to="/presupuestos"
               className="bg-navy text-white p-4 rounded-xl flex flex-col items-center justify-center gap-2 hover:bg-[#152e4d] transition-colors shadow-sm"
             >
               <Plus size={24} />
@@ -141,7 +141,7 @@ const AdminDashboard: React.FC = () => {
               <span className="text-sm font-medium">Ver Usuarios</span>
             </Link>
             <Link
-              to="/admin/audit"
+              to="/admin/reports"
               className="bg-white text-navy border border-gray-200 p-4 rounded-xl flex flex-col items-center justify-center gap-2 hover:border-cyan hover:text-cyan transition-colors shadow-sm"
             >
               <FileBarChart size={24} />

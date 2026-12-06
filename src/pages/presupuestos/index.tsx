@@ -54,7 +54,7 @@ const PresupuestosFlow: React.FC = () => {
   const progressPct = totalSteps > 0 ? (visibleStep / totalSteps) * 100 : 0;
   const stepTitle =
     currentPresupuesto.modo === 'producto_suelto' && step === 11
-      ? 'Selección de Productos'
+      ? 'Configurador Técnico y Productos'
       : STEP_LABELS[step] || '';
 
   const formattedSavedTime = lastSavedAt

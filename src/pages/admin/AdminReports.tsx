@@ -1,11 +1,20 @@
-import { BarChart3, Calendar, Download, FileText, PieChart, TrendingUp, Users } from 'lucide-react';
+import { BarChart3, Calendar, Download, FileText, PieChart, TrendingUp, Layers } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
-import { exportQuotesToXLSX, exportSummaryPDF } from '../../services/exportService';
-import { getQuotes } from '../../services/presupuestosService';
-import { PiscinaPersonalizadaPayload } from '../../types';
+import { obtenerTodosPresupuestos } from '../../features/presupuestos/services/presupuestosService';
+import {
+  computeReportingKPIs,
+  normalizeQuoteForReporting,
+  ReportingQuote,
+  reportingQuoteToLegacyPayload,
+} from '../../features/presupuestos/utils/kpiHelpers';
+import {
+  exportQuotesToCSV,
+  exportQuotesToXLSX,
+  exportSummaryPDF,
+} from '../../services/exportService';
 
 const AdminReports: React.FC = () => {
-  const [quotes, setQuotes] = useState<PiscinaPersonalizadaPayload[]>([]);
+  const [rawQuotes, setRawQuotes] = useState<ReportingQuote[]>([]);
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState({
     startDate: '',
@@ -16,9 +25,8 @@ const AdminReports: React.FC = () => {
     const loadData = async () => {
       setLoading(true);
       try {
-        // Pedimos 500 para tener una muestra estadística buena si no se especifica rango
-        const data = await getQuotes(500);
-        setQuotes(data);
+        const docs = await obtenerTodosPresupuestos('TODOS');
+        setRawQuotes(docs.map(d => normalizeQuoteForReporting(d, d.id)));
       } catch (e) {
         console.error('Error loading quotes for reports', e);
       } finally {
@@ -28,52 +36,15 @@ const AdminReports: React.FC = () => {
     loadData();
   }, []);
 
-  const filteredQuotes = useMemo(() => {
-    return quotes.filter(q => {
-      const qDate = q.fecha?.seconds ? new Date(q.fecha.seconds * 1000) : new Date();
-      if (filters.startDate && qDate < new Date(filters.startDate)) return false;
-      if (filters.endDate) {
-        const end = new Date(filters.endDate);
-        end.setHours(23, 59, 59, 999);
-        if (qDate > end) return false;
-      }
-      return true;
-    });
-  }, [quotes, filters]);
+  const { filtered: filteredQuotes, kpis } = useMemo(
+    () => computeReportingKPIs(rawQuotes, filters),
+    [rawQuotes, filters]
+  );
 
-  const kpis = useMemo(() => {
-    const total = filteredQuotes.length;
-    const accepted = filteredQuotes.filter(q => q.estado === 'Aceptado Cliente').length;
-    const sent = filteredQuotes.filter(
-      q =>
-        q.estado === 'Enviado' ||
-        q.estado === 'Aceptado Cliente' ||
-        q.estado === 'Rechazado Cliente'
-    ).length;
-
-    // Total value of accepted quotes
-    const totalValueAccepted = filteredQuotes
-      .filter(q => q.estado === 'Aceptado Cliente')
-      .reduce((sum, q) => sum + (q.costes?.total || 0), 0);
-
-    const acceptanceRate = sent > 0 ? (accepted / sent) * 100 : 0;
-
-    return {
-      total,
-      accepted,
-      sent,
-      totalValueAccepted,
-      acceptanceRate,
-    };
-  }, [filteredQuotes]);
-
-  const statusBreakdown = useMemo(() => {
-    const counts: Record<string, number> = {};
-    filteredQuotes.forEach(q => {
-      counts[q.estado] = (counts[q.estado] || 0) + 1;
-    });
-    return counts;
-  }, [filteredQuotes]);
+  const exportPayloads = useMemo(
+    () => filteredQuotes.map(reportingQuoteToLegacyPayload),
+    [filteredQuotes]
+  );
 
   if (loading) {
     return (
@@ -89,21 +60,30 @@ const AdminReports: React.FC = () => {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold text-navy flex items-center gap-2">
-            <BarChart3 className="text-cyan" /> Reportes y Estadísticas
+            <BarChart3 className="text-cyan" /> Reportes y Estadísticas (Presupuestos V3)
           </h1>
           <p className="text-sm text-gray-500">
-            Métricas de rendimiento y exportación de datos agregados.
+            Métricas en tiempo real sobre presupuestos V3 y registros compatibles.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
-            onClick={() => exportQuotesToXLSX(filteredQuotes)}
+            type="button"
+            onClick={() => exportQuotesToXLSX(exportPayloads)}
             className="bg-white border border-gray-200 text-navy px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-gray-50 shadow-sm font-bold text-sm"
           >
             <Download size={18} /> Excel
           </button>
           <button
-            onClick={() => exportSummaryPDF(filteredQuotes)}
+            type="button"
+            onClick={() => exportQuotesToCSV(exportPayloads)}
+            className="bg-white border border-gray-200 text-navy px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-gray-50 shadow-sm font-bold text-sm"
+          >
+            <Download size={18} /> CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => exportSummaryPDF(exportPayloads)}
             className="bg-navy text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#152e4d] shadow-md font-bold text-sm"
           >
             <FileText size={18} /> PDF Resumen
@@ -137,6 +117,7 @@ const AdminReports: React.FC = () => {
           </div>
           <div className="lg:col-span-2 flex items-end">
             <button
+              type="button"
               onClick={() => setFilters({ startDate: '', endDate: '' })}
               className="text-xs text-navy font-bold hover:underline mb-2"
             >
@@ -156,44 +137,52 @@ const AdminReports: React.FC = () => {
             </div>
           </div>
           <div className="text-2xl font-bold text-navy">{kpis.total}</div>
-          <div className="text-xs text-gray-400 mt-1">En el período seleccionado</div>
+          <div className="text-xs text-gray-400 mt-1">
+            {kpis.pendientesRevision} en revisión · {kpis.borradores} borradores
+          </div>
         </div>
 
         <div className="bg-white p-6 rounded-xl shadow-soft border-l-4 border-l-purple-500">
           <div className="flex justify-between items-start mb-2">
-            <span className="text-gray-500 text-sm font-medium">Enviados</span>
+            <span className="text-gray-500 text-sm font-medium">Enviados / Revisión</span>
             <div className="p-2 bg-purple-50 rounded-lg text-purple-500">
               <TrendingUp size={20} />
             </div>
           </div>
-          <div className="text-2xl font-bold text-navy">{kpis.sent}</div>
-          <div className="text-xs text-gray-400 mt-1">Propuestas presentadas</div>
+          <div className="text-2xl font-bold text-navy">{kpis.enviados}</div>
+          <div className="text-xs text-gray-400 mt-1">Propuestas emitidas fuera de borrador</div>
         </div>
 
         <div className="bg-white p-6 rounded-xl shadow-soft border-l-4 border-l-green-500">
           <div className="flex justify-between items-start mb-2">
-            <span className="text-gray-500 text-sm font-medium">Tasa Aceptación</span>
+            <span className="text-gray-500 text-sm font-medium">Tasa Aprobación</span>
             <div className="p-2 bg-green-50 rounded-lg text-green-500">
               <TrendingUp size={20} />
             </div>
           </div>
           <div className="text-2xl font-bold text-navy">{kpis.acceptanceRate.toFixed(1)}%</div>
           <div className="text-xs text-gray-400 mt-1">
-            {kpis.accepted} de {kpis.sent} aceptados
+            {kpis.aprobados} aprobados de {kpis.enviados} emitidos
           </div>
         </div>
 
         <div className="bg-white p-6 rounded-xl shadow-soft border-l-4 border-l-cyan">
           <div className="flex justify-between items-start mb-2">
-            <span className="text-gray-500 text-sm font-medium">Volumen Aceptado</span>
+            <span className="text-gray-500 text-sm font-medium">Volumen Presupuestado</span>
             <div className="p-2 bg-cyan/10 rounded-lg text-cyan">
               <TrendingUp size={20} />
             </div>
           </div>
           <div className="text-2xl font-bold text-navy">
-            {kpis.totalValueAccepted.toLocaleString('es-ES')}€
+            {kpis.valorTotalPresupuestado.toLocaleString('es-ES', {
+              maximumFractionDigits: 2,
+            })}
+            €
           </div>
-          <div className="text-xs text-gray-400 mt-1">Suma de presupuestos cerrados</div>
+          <div className="text-xs text-gray-400 mt-1">
+            Aprobado:{' '}
+            {kpis.valorAceptado.toLocaleString('es-ES', { maximumFractionDigits: 2 })} €
+          </div>
         </div>
       </div>
 
@@ -204,10 +193,10 @@ const AdminReports: React.FC = () => {
             <PieChart size={18} className="text-cyan" /> Desglose por Estado
           </h3>
           <div className="space-y-4">
-            {Object.entries(statusBreakdown)
+            {Object.entries(kpis.statusBreakdown)
               .sort((a, b) => b[1] - a[1])
               .map(([status, count]) => {
-                const percentage = (count / kpis.total) * 100;
+                const percentage = kpis.total > 0 ? (count / kpis.total) * 100 : 0;
                 return (
                   <div key={status} className="space-y-1">
                     <div className="flex justify-between text-sm">
@@ -225,7 +214,7 @@ const AdminReports: React.FC = () => {
                   </div>
                 );
               })}
-            {Object.keys(statusBreakdown).length === 0 && (
+            {Object.keys(kpis.statusBreakdown).length === 0 && (
               <p className="text-sm text-gray-400 text-center py-8">
                 No hay datos para mostrar con los filtros actuales.
               </p>
@@ -233,16 +222,56 @@ const AdminReports: React.FC = () => {
           </div>
         </div>
 
-        {/* Top Reps / Users Info Placeholder */}
-        <div className="bg-white p-6 rounded-xl shadow-soft border border-gray-100">
-          <h3 className="font-bold text-navy mb-6 flex items-center gap-2">
-            <Users size={18} className="text-cyan" /> Actividad Reciente
+        {/* Modality & Recent V3 Activity */}
+        <div className="bg-white p-6 rounded-xl shadow-soft border border-gray-100 space-y-5">
+          <h3 className="font-bold text-navy flex items-center gap-2">
+            <Layers size={18} className="text-cyan" /> Modalidades y Actividad Reciente V3
           </h3>
-          <div className="text-sm text-gray-500 italic text-center py-8">
-            <p>
-              Sección en desarrollo: Aquí se mostrarán los comerciales con mayor tasa de cierre y
-              volumen.
-            </p>
+
+          <div className="grid grid-cols-3 gap-3 text-center">
+            <div className="p-3 bg-blue-50 rounded-lg">
+              <div className="text-xl font-bold text-navy">
+                {kpis.modoBreakdown.piscinaCompleta}
+              </div>
+              <div className="text-[11px] font-semibold text-blue-700">Piscina Completa</div>
+            </div>
+            <div className="p-3 bg-emerald-50 rounded-lg">
+              <div className="text-xl font-bold text-navy">
+                {kpis.modoBreakdown.productoSuelto}
+              </div>
+              <div className="text-[11px] font-semibold text-emerald-700">Producto Suelto</div>
+            </div>
+            <div className="p-3 bg-slate-50 rounded-lg">
+              <div className="text-xl font-bold text-navy">
+                {kpis.modoBreakdown.personalizada}
+              </div>
+              <div className="text-[11px] font-semibold text-slate-600">Calc. Rápida</div>
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t pt-4">
+            {filteredQuotes.slice(0, 5).map(q => (
+              <div
+                key={q.id}
+                className="flex justify-between items-center text-xs py-1.5 border-b border-gray-50 last:border-0"
+              >
+                <div className="min-w-0 pr-2">
+                  <span className="font-bold text-navy block truncate">{q.clienteNombre}</span>
+                  <span className="text-gray-400">
+                    {q.dimensionesLabel} · {q.fechaDate.toLocaleDateString('es-ES')}
+                  </span>
+                </div>
+                <div className="text-right shrink-0">
+                  <span className="font-bold text-navy block">
+                    {q.total.toLocaleString('es-ES', { minimumFractionDigits: 2 })} €
+                  </span>
+                  <span className="text-[10px] font-semibold text-cyan">{q.estadoRaw}</span>
+                </div>
+              </div>
+            ))}
+            {filteredQuotes.length === 0 && (
+              <p className="text-xs text-gray-400 text-center py-4">Sin actividad reciente.</p>
+            )}
           </div>
         </div>
       </div>

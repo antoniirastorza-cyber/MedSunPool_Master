@@ -283,6 +283,50 @@ export const obtenerPresupuestosPorEstado = async (
   }
 };
 
+const toDateSafe = (val: any): Date => {
+  if (!val) return new Date();
+  if (val instanceof Date) return val;
+  if (typeof val?.toDate === 'function') return val.toDate();
+  if (typeof val?.seconds === 'number') return new Date(val.seconds * 1000);
+  const parsed = new Date(val);
+  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+};
+
+/**
+ * Obtiene todos los presupuestos V3 (y registros compatibles en 'presupuestos'),
+ * ordenados del más reciente al más antiguo y filtrables opcionalmente por estado.
+ */
+export const obtenerTodosPresupuestos = async (
+  estado?: EstadoPresupuesto | 'TODOS'
+): Promise<Presupuesto[]> => {
+  try {
+    const snap = await getDocs(collection(db, FIRESTORE_COLLECTIONS.PRESUPUESTOS));
+    const list = snap.docs.map(d => {
+      const data = d.data() as any;
+      const fechaCreacion = toDateSafe(data.fechaCreacion || data.fecha);
+      const fechaActualizacion = toDateSafe(data.fechaActualizacion || data.updatedAt || fechaCreacion);
+      return {
+        id: d.id,
+        ...data,
+        fechaCreacion,
+        fechaActualizacion,
+      } as Presupuesto;
+    });
+
+    const filtered =
+      estado && estado !== 'TODOS' ? list.filter(p => p.estado === estado) : list;
+
+    return filtered.sort((a, b) => {
+      const timeA = toDateSafe(a.fechaActualizacion || a.fechaCreacion).getTime();
+      const timeB = toDateSafe(b.fechaActualizacion || b.fechaCreacion).getTime();
+      return timeB - timeA;
+    });
+  } catch (error) {
+    console.error('Error obteniendo listado completo de presupuestos:', error);
+    return [];
+  }
+};
+
 /**
  * Genera un PDF del presupuesto usando pdfService, catálogo y desglose económico real
  */

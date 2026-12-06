@@ -28,6 +28,12 @@ const LimpiezaConfigurador: React.FC<LimpiezaConfiguradorProps> = ({
   const [robotSeleccionado, setRobotSeleccionado] = useState<string | null>(null);
   const [componentesSeleccionados, setComponentesSeleccionados] = useState<string[]>([]);
 
+  useEffect(() => {
+    if (Number.isFinite(volumenInicialM3) && volumenInicialM3 > 0) {
+      setVolumen(volumenInicialM3);
+    }
+  }, [volumenInicialM3]);
+
   // Data State
   const [config, setConfig] = useState<ConfiguracionLimpieza | null>(null);
   const [robots, setRobots] = useState<RobotLimpiador[]>([]);
