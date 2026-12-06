@@ -20,8 +20,33 @@ const RevisionPresupuesto: React.FC = () => {
   const [status, setStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
 
-  const { piscina, obraCivil, impermeabilizacion, playas, jacuzzis, cubierta, escalera } =
-    currentPresupuesto;
+  const {
+    piscina,
+    obraCivil,
+    impermeabilizacion,
+    playas,
+    jacuzzis,
+    cubierta,
+    escalera,
+    fotoTerrenoUrl,
+    captura3dUrl,
+    composicion3dUrl,
+    renderIaUrl,
+    renderIaModelo,
+    storageWarning,
+  } = currentPresupuesto;
+
+  const projectViews = [
+    renderIaUrl
+      ? { id: 'ai', label: `Render Fotorrealista IA${renderIaModelo ? ` (${renderIaModelo})` : ''}`, url: renderIaUrl }
+      : null,
+    composicion3dUrl ? { id: 'comp', label: 'Encaje 3D sobre Terreno', url: composicion3dUrl } : null,
+    captura3dUrl ? { id: '3d', label: 'Vista 3D del Proyecto', url: captura3dUrl } : null,
+    fotoTerrenoUrl ? { id: 'foto', label: 'Fotografía del Terreno', url: fotoTerrenoUrl } : null,
+  ].filter(Boolean) as { id: string; label: string; url: string }[];
+
+  const [selectedViewIdx, setSelectedViewIdx] = useState(0);
+  const activeProjectView = projectViews[selectedViewIdx] || projectViews[0];
   const isProductoSuelto = currentPresupuesto.modo === 'producto_suelto';
   const normalizedDims = normalizePoolDimensions(piscina?.dimensiones);
 
@@ -214,6 +239,51 @@ const RevisionPresupuesto: React.FC = () => {
                   ))}
                 </div>
               </div>
+            </section>
+          )}
+
+          {/* Visualización del Proyecto (Render IA / Encaje 3D / Captura / Foto) */}
+          {activeProjectView && (
+            <section>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2 mb-4">
+                <h4 className="text-lg font-bold text-gray-800">Visualización del Proyecto</h4>
+                <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full">
+                  {activeProjectView.label}
+                </span>
+              </div>
+
+              <div className="bg-slate-900 rounded-xl overflow-hidden border border-slate-200 flex items-center justify-center max-h-[360px]">
+                <img
+                  src={activeProjectView.url}
+                  alt={activeProjectView.label}
+                  className="w-full max-h-[360px] object-contain"
+                />
+              </div>
+
+              {projectViews.length > 1 && (
+                <div className="flex flex-wrap gap-2 mt-3">
+                  {projectViews.map((v, idx) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => setSelectedViewIdx(idx)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                        (selectedViewIdx < projectViews.length ? selectedViewIdx : 0) === idx
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white text-gray-700 border-gray-200 hover:border-blue-300'
+                      }`}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {storageWarning && (
+                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-3">
+                  Nota: Las imágenes se conservan en sesión local para su descarga en PDF (Firebase Storage reportó: {storageWarning}).
+                </p>
+              )}
             </section>
           )}
 

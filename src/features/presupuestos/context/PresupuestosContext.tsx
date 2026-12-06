@@ -21,6 +21,7 @@ import {
   Playa,
   Presupuesto,
   PresupuestoDesglose,
+  TipoTerrenoExcavacion,
 } from '../types/presupuestos';
 import { stripUndefinedDeep } from '../utils/presupuestoAdapter';
 import { calcularDesglosePresupuesto } from '../utils/presupuestoCalculator';
@@ -63,7 +64,15 @@ interface PresupuestosContextType {
   updateItemQuantity: (itemId: string, quantity: number) => void;
 
   setAnalisisTerreno: (analisis: AnalisisTerreno | null) => void;
+  aplicarDiagnosticoTerreno: (opts: {
+    tipoTerreno?: TipoTerrenoExcavacion;
+    sobrecostes?: { concepto: string; importe: number }[];
+  }) => void;
   setFotoTerrenoUrl: (url: string) => void;
+  setCaptura3dUrl: (url?: string) => void;
+  setComposicion3dUrl: (url?: string) => void;
+  setRenderIaUrl: (url?: string, modelo?: string) => void;
+  setStorageWarning: (warning?: string) => void;
 
   saveDraft: () => Promise<string | undefined>;
   submitForReview: () => Promise<string | undefined>;
@@ -264,13 +273,50 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
     setRawPresupuesto(prev => ({
       ...prev,
       analisisTerrenoId: analisis?.id,
-      sobrecostesTerreno: analisis?.costesExtraSugeridos || [],
       fechaActualizacion: new Date(),
     }));
   };
 
+  const aplicarDiagnosticoTerreno = (opts: {
+    tipoTerreno?: TipoTerrenoExcavacion;
+    sobrecostes?: { concepto: string; importe: number }[];
+  }) => {
+    setRawPresupuesto(prev => ({
+      ...prev,
+      obraCivil: opts.tipoTerreno
+        ? { ...(prev.obraCivil || DEFAULT_OBRA_CIVIL), tipoTerreno: opts.tipoTerreno }
+        : prev.obraCivil,
+      sobrecostesTerreno: opts.sobrecostes ?? [],
+      fechaActualizacion: new Date(),
+    }));
+    setAnalisisTerrenoState(prev =>
+      prev ? { ...prev, aplicadoAlPresupuesto: true } : prev
+    );
+  };
+
   const setFotoTerrenoUrl = (url: string) => {
     setRawPresupuesto(prev => ({ ...prev, fotoTerrenoUrl: url, fechaActualizacion: new Date() }));
+  };
+
+  const setCaptura3dUrl = (url?: string) => {
+    setRawPresupuesto(prev => ({ ...prev, captura3dUrl: url, fechaActualizacion: new Date() }));
+  };
+
+  const setComposicion3dUrl = (url?: string) => {
+    setRawPresupuesto(prev => ({ ...prev, composicion3dUrl: url, fechaActualizacion: new Date() }));
+  };
+
+  const setRenderIaUrl = (url?: string, modelo?: string) => {
+    setRawPresupuesto(prev => ({
+      ...prev,
+      renderIaUrl: url,
+      renderIaModelo: modelo,
+      fechaActualizacion: new Date(),
+    }));
+  };
+
+  const setStorageWarning = (storageWarning?: string) => {
+    setRawPresupuesto(prev => ({ ...prev, storageWarning }));
   };
 
   const updatePresupuesto = (data: Partial<Presupuesto>) => {
@@ -282,17 +328,16 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
       calcularDesglosePresupuesto(rawPresupuesto, {
         preciosBase,
         config,
-        analisisTerreno,
+        analisisTerreno: undefined,
       }),
-    [rawPresupuesto, preciosBase, config, analisisTerreno]
+    [rawPresupuesto, preciosBase, config]
   );
 
   const currentPresupuesto: Partial<Presupuesto> = useMemo(
     () => ({
       ...rawPresupuesto,
       userId: rawPresupuesto.userId || auth.currentUser?.uid,
-      sobrecostesTerreno:
-        analisisTerreno?.costesExtraSugeridos || rawPresupuesto.sobrecostesTerreno,
+      sobrecostesTerreno: rawPresupuesto.sobrecostesTerreno,
       costes: {
         excavacion: desglose.excavacion,
         vaso: desglose.vaso,
@@ -427,7 +472,12 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
         removeItem,
         updateItemQuantity,
         setAnalisisTerreno,
+        aplicarDiagnosticoTerreno,
         setFotoTerrenoUrl,
+        setCaptura3dUrl,
+        setComposicion3dUrl,
+        setRenderIaUrl,
+        setStorageWarning,
         saveDraft,
         submitForReview,
         updatePresupuesto,

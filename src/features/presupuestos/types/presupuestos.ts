@@ -270,6 +270,11 @@ export interface Presupuesto {
   items: ComponentePresupuesto[];
 
   fotoTerrenoUrl?: string;
+  captura3dUrl?: string;
+  composicion3dUrl?: string;
+  renderIaUrl?: string;
+  renderIaModelo?: string;
+  storageWarning?: string;
   analisisTerrenoId?: string;
   sobrecostesTerreno?: {
     concepto: string;
@@ -311,9 +316,17 @@ export interface AnalisisTerreno {
   id: string;
   presupuestoId: string;
   desnivelDetectado: boolean;
+  pendienteGrados?: number;
   tipoSueloEstimado: string;
+  tipoTerrenoSugerido?: TipoTerrenoExcavacion;
   accesoMaquinaria: 'bueno' | 'regular' | 'malo';
+  drenaje?: string;
+  areaUtilEstimada?: number;
+  barrerasDetectadas?: string[];
+  advertencias?: string[];
   observacionesIA: string;
+  modeloUsado?: string;
+  aplicadoAlPresupuesto?: boolean;
   costesExtraSugeridos: {
     concepto: string;
     importe: number;

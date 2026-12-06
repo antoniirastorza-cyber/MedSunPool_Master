@@ -23,6 +23,11 @@ import Pool3DStairs from './Pool3DStairs';
 
 export type PoolCameraPreset = 'perspectiva' | 'planta' | 'perfil';
 
+export interface Pool3DCaptureBridge {
+  capturePng: () => string | null;
+  captureTransparentPool: () => string | null;
+}
+
 export interface Pool3DUnifiedViewerProps {
   shape?: string;
   dims?: Partial<PoolDimensions> | null;
@@ -37,6 +42,7 @@ export interface Pool3DUnifiedViewerProps {
   hideToolbar?: boolean;
   transparentBackground?: boolean;
   onCapture?: (dataUrl: string) => void;
+  captureBridgeRef?: React.MutableRefObject<Pool3DCaptureBridge | null>;
   extraChildren?: React.ReactNode;
 }
 
@@ -128,7 +134,7 @@ interface PoolSceneProps {
   transparentBackground?: boolean;
   preset: PoolCameraPreset;
   presetVersion: number;
-  captureRef: React.MutableRefObject<(() => string | null) | null>;
+  captureRef: React.MutableRefObject<Pool3DCaptureBridge | null>;
   extraChildren?: React.ReactNode;
 }
 
@@ -149,6 +155,7 @@ const PoolScene: React.FC<PoolSceneProps> = ({
   extraChildren,
 }) => {
   const { gl, scene, camera } = useThree();
+  const gridGroupRef = useRef<THREE.Group | null>(null);
 
   const geometries = useMemo(() => buildPool3DGeometries(shape, dims, 0.36), [shape, dims]);
 
@@ -184,9 +191,35 @@ const PoolScene: React.FC<PoolSceneProps> = ({
   }, [waterBumpTexture]);
 
   useEffect(() => {
-    captureRef.current = () => {
-      gl.render(scene, camera);
-      return gl.domElement.toDataURL('image/png');
+    captureRef.current = {
+      capturePng: () => {
+        gl.render(scene, camera);
+        return gl.domElement.toDataURL('image/png');
+      },
+      captureTransparentPool: () => {
+        const gridGroup = gridGroupRef.current;
+        const prevGridVisible = gridGroup ? gridGroup.visible : true;
+        const prevBackground = scene.background;
+        const prevClearColor = gl.getClearColor(new THREE.Color()).clone();
+        const prevClearAlpha = gl.getClearAlpha();
+
+        try {
+          if (gridGroup) gridGroup.visible = false;
+          scene.background = null;
+          gl.setClearColor(0x000000, 0);
+          gl.clear(true, true, true);
+          gl.render(scene, camera);
+          return gl.domElement.toDataURL('image/png');
+        } finally {
+          if (gridGroup) gridGroup.visible = prevGridVisible;
+          scene.background = prevBackground;
+          gl.setClearColor(prevClearColor, prevClearAlpha);
+          gl.render(scene, camera);
+        }
+      },
+    };
+    return () => {
+      captureRef.current = null;
     };
   }, [gl, scene, camera, captureRef]);
 
@@ -311,17 +344,19 @@ const PoolScene: React.FC<PoolSceneProps> = ({
       </group>
 
       {!transparentBackground && !isProfile && (
-        <Grid
-          position={[0, -geometries.dims.profMax - 0.18, 0]}
-          args={[36, 36]}
-          cellSize={1}
-          cellThickness={0.5}
-          cellColor="#cbd5e1"
-          sectionSize={4}
-          sectionThickness={1}
-          sectionColor="#94a3b8"
-          fadeDistance={30}
-        />
+        <group ref={gridGroupRef}>
+          <Grid
+            position={[0, -geometries.dims.profMax - 0.18, 0]}
+            args={[36, 36]}
+            cellSize={1}
+            cellThickness={0.5}
+            cellColor="#cbd5e1"
+            sectionSize={4}
+            sectionThickness={1}
+            sectionColor="#94a3b8"
+            fadeDistance={30}
+          />
+        </group>
       )}
 
       <CameraController
@@ -348,13 +383,14 @@ const Pool3DUnifiedViewer: React.FC<Pool3DUnifiedViewerProps> = ({
   hideToolbar = false,
   transparentBackground = false,
   onCapture,
+  captureBridgeRef,
   extraChildren,
 }) => {
   const [preset, setPreset] = useState<PoolCameraPreset>('perspectiva');
   const [presetVersion, setPresetVersion] = useState(0);
   const [showWater, setShowWater] = useState(initialShowWater);
   const [capturedToast, setCapturedToast] = useState(false);
-  const captureRef = useRef<(() => string | null) | null>(null);
+  const captureRef = useRef<Pool3DCaptureBridge | null>(null);
 
   const summary = useMemo(() => {
     const geoms = buildPool3DGeometries(shape, dims);
@@ -383,9 +419,20 @@ const Pool3DUnifiedViewer: React.FC<Pool3DUnifiedViewerProps> = ({
     setPresetVersion(v => v + 1);
   }, []);
 
+  useEffect(() => {
+    if (!captureBridgeRef) return;
+    captureBridgeRef.current = {
+      capturePng: () => captureRef.current?.capturePng() || null,
+      captureTransparentPool: () => captureRef.current?.captureTransparentPool() || null,
+    };
+    return () => {
+      captureBridgeRef.current = null;
+    };
+  }, [captureBridgeRef]);
+
   const handleCapture = useCallback(() => {
     if (!captureRef.current) return;
-    const dataUrl = captureRef.current();
+    const dataUrl = captureRef.current.capturePng();
     if (!dataUrl) return;
 
     if (onCapture) {

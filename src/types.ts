@@ -509,6 +509,9 @@ export interface PiscinaPersonalizadaPayload {
   manualesIncluidosIds?: string[]; // IDs of Manuals to attach
   catalogosIncluidosIds?: string[]; // IDs of Catalogs to attach
 
+  imagenProyectoUrl?: string;
+  imagenProyectoEtiqueta?: string;
+
   comentarios: string;
   fecha: any;
   updatedAt?: any;

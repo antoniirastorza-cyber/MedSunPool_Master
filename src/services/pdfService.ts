@@ -29,6 +29,38 @@ const getLogoDataUrl = async (): Promise<string | null> => {
   }
 };
 
+const resolveProjectImageForPdf = async (
+  src?: string
+): Promise<{ dataUrl: string; format: 'PNG' | 'JPEG'; width: number; height: number } | null> => {
+  if (!src) return null;
+  try {
+    let dataUrl = src;
+    if (!src.startsWith('data:image/')) {
+      const resp = await fetch(src);
+      if (!resp.ok) return null;
+      const blob = await resp.blob();
+      dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Error leyendo imagen para PDF'));
+        reader.readAsDataURL(blob);
+      });
+    }
+    const format: 'PNG' | 'JPEG' = dataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+    const dims = await new Promise<{ width: number; height: number }>(resolve => {
+      const img = new Image();
+      img.onload = () =>
+        resolve({ width: img.naturalWidth || 1600, height: img.naturalHeight || 900 });
+      img.onerror = () => resolve({ width: 1600, height: 900 });
+      img.src = dataUrl;
+    });
+    return { dataUrl, format, width: dims.width, height: dims.height };
+  } catch (err) {
+    console.warn('No se pudo incrustar la visualización en el PDF:', err);
+    return null;
+  }
+};
+
 export const generateQuotePDF = async (
   quote: PiscinaPersonalizadaPayload,
   config: ConfiguracionGeneral,
@@ -336,7 +368,37 @@ export const generateQuotePDF = async (
   doc.text(fmt(finalTotal), 195, totalsY, { align: 'right' });
   const finalY = totalsY;
 
-  // --- 5.1 Attached Catalogs Section (Phase D) ---
+  // --- 5.1 Visualización del Proyecto (si existe) ---
+  if (quote.imagenProyectoUrl) {
+    const projectImg = await resolveProjectImageForPdf(quote.imagenProyectoUrl);
+    if (projectImg) {
+      let imgSectionY = finalY + 14;
+      if (imgSectionY > 180) {
+        doc.addPage();
+        imgSectionY = 20;
+      }
+
+      doc.setFontSize(11);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(primaryColor);
+      doc.text(
+        `VISUALIZACIÓN DEL PROYECTO${quote.imagenProyectoEtiqueta ? ` — ${quote.imagenProyectoEtiqueta}` : ''}`,
+        15,
+        imgSectionY
+      );
+
+      const maxBoxW = 160;
+      const maxBoxH = 78;
+      const ratio = Math.min(maxBoxW / projectImg.width, maxBoxH / projectImg.height);
+      const drawW = Math.max(40, projectImg.width * ratio);
+      const drawH = Math.max(25, projectImg.height * ratio);
+
+      doc.addImage(projectImg.dataUrl, projectImg.format, 15, imgSectionY + 5, drawW, drawH);
+      doc.setTextColor(0, 0, 0);
+    }
+  }
+
+  // --- 5.2 Attached Catalogs Section (Phase D) ---
   if (quote.catalogosIncluidosIds && quote.catalogosIncluidosIds.length > 0) {
     const catY = finalY + 40;
     doc.setFontSize(11);

@@ -22,7 +22,6 @@ import { getPreciosBase } from '../../../services/preciosBaseService';
 import { getProducts } from '../../../services/productosService';
 import { getTratamientoAguaItems } from '../../../services/tratamientoAguaService';
 import {
-  AnalisisTerreno,
   ComponentePresupuesto,
   Dimensiones,
   EstadoPresupuesto,
@@ -60,27 +59,6 @@ export const recalculateMetrics = (dims: Dimensiones) => {
 
 export const calcularCostePlaya = (superficie: number, precioM2: number): number => {
   return Number((superficie * precioM2).toFixed(2));
-};
-
-export const analizarTerrenoSimulado = async (
-  presupuestoId: string,
-  imageUrl: string
-): Promise<AnalisisTerreno> => {
-  console.log(`Analizando ${imageUrl} para ${presupuestoId}`);
-  // Simulación de IA (Gemini Vision) - Esto se mantendrá simulado hasta integración real de IA
-  await new Promise(resolve => setTimeout(resolve, 2000));
-  return {
-    id: `analisis_${Date.now()}`,
-    presupuestoId,
-    desnivelDetectado: true,
-    tipoSueloEstimado: 'Rocoso/Compacto',
-    accesoMaquinaria: 'regular',
-    observacionesIA: 'Se detecta un desnivel del 10%. Acceso limitado.',
-    costesExtraSugeridos: [
-      { concepto: 'Plus Desnivel', importe: 450 },
-      { concepto: 'Picado extra', importe: 800 },
-    ],
-  };
 };
 
 /**

@@ -1,13 +1,88 @@
 import { GoogleGenAI, Type } from '@google/genai';
 
-// Ensure API Key is available
-const apiKey = process.env.API_KEY || '';
+// Ensure API Key is available (injected via Vite define from .env.local GEMINI_API_KEY)
+const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
 
 if (!apiKey) {
   console.warn('Gemini API Key is missing. AI features will not function correctly.');
 }
 
 export const genAI = new GoogleGenAI({ apiKey });
+
+export const isGeminiConfigured = (): boolean => Boolean(apiKey && apiKey.trim().length > 0);
+
+const parseDataUrlParts = (
+  input: string,
+  fallbackMime: string = 'image/jpeg'
+): { mimeType: string; data: string } => {
+  const match = /^data:([^;]+);base64,(.+)$/i.exec(input.trim());
+  if (match) {
+    return { mimeType: match[1], data: match[2] };
+  }
+  const commaIdx = input.indexOf(',');
+  return {
+    mimeType: fallbackMime,
+    data: commaIdx >= 0 ? input.slice(commaIdx + 1) : input,
+  };
+};
+
+const extractFirstImageDataUrl = (response: any): { dataUrl: string; text?: string } => {
+  let textOut: string | undefined;
+  let imageOut: string | undefined;
+
+  const candidates = response?.candidates || [];
+  for (const cand of candidates) {
+    const parts = cand?.content?.parts || [];
+    for (const part of parts) {
+      if (part?.text && !textOut) {
+        textOut = part.text;
+      }
+      if (part?.inlineData?.data && !imageOut) {
+        const mime = part.inlineData.mimeType || 'image/png';
+        imageOut = `data:${mime};base64,${part.inlineData.data}`;
+      }
+    }
+  }
+
+  return { dataUrl: imageOut || '', text: textOut };
+};
+
+const TERRAIN_ANALYSIS_MODELS = [
+  'gemini-flash-latest',
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-pro-latest',
+];
+const IMAGE_EDIT_MODELS = [
+  'gemini-3.1-flash-image',
+  'gemini-2.5-flash-image',
+  'gemini-3-pro-image',
+  'gemini-3.1-flash-lite-image',
+];
+const IMAGE_GEN_MODELS = [
+  'gemini-3.1-flash-image',
+  'gemini-2.5-flash-image',
+  'gemini-3-pro-image',
+  'gemini-3.1-flash-lite-image',
+];
+
+const isQuotaOrRateError = (error: unknown): boolean => {
+  const errAny = error as any;
+  const status = errAny?.status ?? errAny?.error?.code;
+  const msg = String(errAny?.message || errAny || '').toLowerCase();
+  return (
+    status === 429 ||
+    msg.includes('429') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota') ||
+    msg.includes('rate limit')
+  );
+};
+
+const formatImageQuotaError = (modelsTried: string[]): Error =>
+  new Error(
+    `Límite de cuota alcanzado (HTTP 429) en la clave de Gemini API para los modelos de imagen (${modelsTried.join(', ')}). Verifica el plan/cuota en Google AI Studio; mientras tanto puedes usar el Encaje 3D sobre tu foto para el Paso 14 y el PDF.`
+  );
 
 // --- Helper Types ---
 export interface GenerationResult {
@@ -33,7 +108,7 @@ export const sendChatMessage = async (
       'You are a helpful assistant for MedSunPool, a swimming pool company. You help with design ideas, technical questions, and sales support.';
 
     const chat = genAI.chats.create({
-      model: 'gemini-3-pro-preview',
+      model: 'gemini-flash-latest',
       history: history,
       config: {
         systemInstruction: systemInstructionOverride || defaultInstruction,
@@ -56,72 +131,161 @@ export const generatePoolDesign = async (
   aspectRatio: string = '16:9',
   size: string = '1K'
 ): Promise<string[]> => {
-  try {
-    const response = await genAI.models.generateContent({
-      model: 'gemini-3-pro-image-preview',
-      contents: {
-        parts: [{ text: `A photorealistic swimming pool design: ${prompt}` }],
-      },
-      config: {
-        imageConfig: {
-          aspectRatio: aspectRatio,
-          imageSize: size,
-        },
-      },
-    });
+  if (!isGeminiConfigured()) {
+    throw new Error('Falta configurar GEMINI_API_KEY en el entorno local.');
+  }
 
-    const images: string[] = [];
-    if (response.candidates && response.candidates[0]?.content?.parts) {
-      for (const part of response.candidates[0].content.parts) {
-        if (part.inlineData && part.inlineData.data) {
-          images.push(`data:image/png;base64,${part.inlineData.data}`);
+  let lastError: unknown;
+  let quotaFailures = 0;
+  for (const modelName of IMAGE_GEN_MODELS) {
+    try {
+      const response = await genAI.models.generateContent({
+        model: modelName,
+        contents: {
+          parts: [{ text: `A photorealistic swimming pool design: ${prompt}` }],
+        },
+        config: {
+          responseModalities: ['IMAGE', 'TEXT'],
+          imageConfig: {
+            aspectRatio: aspectRatio,
+            ...(modelName.includes('3-pro-image') ? { imageSize: size } : {}),
+          },
+        },
+      });
+
+      const images: string[] = [];
+      if (response.candidates && response.candidates[0]?.content?.parts) {
+        for (const part of response.candidates[0].content.parts) {
+          if (part.inlineData && part.inlineData.data) {
+            const mime = part.inlineData.mimeType || 'image/png';
+            images.push(`data:${mime};base64,${part.inlineData.data}`);
+          }
         }
       }
+      if (images.length > 0) return images;
+    } catch (error) {
+      console.warn(`Image Gen fallback after error on ${modelName}:`, error);
+      if (isQuotaOrRateError(error)) quotaFailures++;
+      lastError = error;
     }
-    return images;
-  } catch (error) {
-    console.error('Image Gen Error:', error);
-    throw error;
   }
+
+  if (quotaFailures > 0 && quotaFailures === IMAGE_GEN_MODELS.length) {
+    throw formatImageQuotaError(IMAGE_GEN_MODELS);
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Ningún modelo de generación de imagen pudo generar el render.');
 };
 
 /**
- * Edit Image (Gemini Flash Image)
+ * Edit Image (Gemini Image Multimodal)
  */
 export const editPoolImage = async (
   imageBase64: string,
   prompt: string
 ): Promise<string | null> => {
-  try {
-    const base64Data = imageBase64.split(',')[1] || imageBase64;
+  const result = await integratePoolWithGemini({
+    prompt,
+    baseImageBase64: imageBase64,
+  });
+  return result.imageDataUrl || null;
+};
 
-    const response = await genAI.models.generateContent({
-      model: 'gemini-2.5-flash-image',
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: 'image/png',
-              data: base64Data,
-            },
-          },
-          { text: prompt },
-        ],
+export interface IntegratePoolWithGeminiInput {
+  prompt: string;
+  baseImageBase64?: string | null;
+  referenceImageBase64?: string | null;
+  aspectRatio?: string;
+}
+
+export interface IntegratePoolWithGeminiOutput {
+  imageDataUrl: string;
+  modelUsed: string;
+  text?: string;
+}
+
+/**
+ * Integración fotorrealista real con Gemini usando foto compuesta / foto de terreno
+ * o generación directa si no se aporta foto base.
+ */
+export const integratePoolWithGemini = async (
+  input: IntegratePoolWithGeminiInput
+): Promise<IntegratePoolWithGeminiOutput> => {
+  if (!isGeminiConfigured()) {
+    throw new Error('GEMINI_API_KEY no está configurada en .env.local.');
+  }
+
+  const { prompt, baseImageBase64, referenceImageBase64, aspectRatio = '16:9' } = input;
+  const models = baseImageBase64 ? IMAGE_EDIT_MODELS : IMAGE_GEN_MODELS;
+
+  const parts: any[] = [];
+  if (baseImageBase64) {
+    const baseImg = parseDataUrlParts(baseImageBase64, 'image/jpeg');
+    parts.push({
+      inlineData: {
+        mimeType: baseImg.mimeType,
+        data: baseImg.data,
       },
     });
-
-    if (response.candidates?.[0]?.content?.parts) {
-      for (const part of response.candidates[0].content.parts) {
-        if (part.inlineData) {
-          return `data:image/png;base64,${part.inlineData.data}`;
-        }
-      }
-    }
-    return null;
-  } catch (error) {
-    console.error('Image Edit Error:', error);
-    throw error;
   }
+  if (referenceImageBase64 && referenceImageBase64 !== baseImageBase64) {
+    const refImg = parseDataUrlParts(referenceImageBase64, 'image/png');
+    parts.push({
+      inlineData: {
+        mimeType: refImg.mimeType,
+        data: refImg.data,
+      },
+    });
+  }
+  parts.push({ text: prompt });
+
+  let lastError: unknown;
+  let quotaFailures = 0;
+
+  for (const modelName of models) {
+    try {
+      const response = await genAI.models.generateContent({
+        model: modelName,
+        contents: { parts },
+        config: {
+          responseModalities: ['IMAGE', 'TEXT'],
+          ...(!baseImageBase64
+            ? {
+                imageConfig: {
+                  aspectRatio,
+                },
+              }
+            : {}),
+        },
+      });
+
+      const extracted = extractFirstImageDataUrl(response);
+      if (extracted.dataUrl) {
+        return {
+          imageDataUrl: extracted.dataUrl,
+          modelUsed: modelName,
+          text: extracted.text,
+        };
+      }
+      lastError = new Error(
+        `El modelo ${modelName} respondió sin imagen adjunta${extracted.text ? `: ${extracted.text.slice(0, 140)}` : ''}.`
+      );
+    } catch (error) {
+      console.warn(`Gemini image error on ${modelName}:`, error);
+      if (isQuotaOrRateError(error)) quotaFailures++;
+      lastError = error;
+    }
+  }
+
+  if (quotaFailures > 0 && quotaFailures === models.length) {
+    throw formatImageQuotaError(models);
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('No se pudo generar la integración fotorrealista con Gemini.');
 };
 
 /**
@@ -207,7 +371,7 @@ export const findPoolLocations = async (
 ): Promise<any> => {
   try {
     const response = await genAI.models.generateContent({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-flash-latest',
       contents: query,
       config: {
         tools: [{ googleMaps: {} }],
@@ -239,51 +403,65 @@ export const analyzeTerrainMedia = async (
   base64Images: string[],
   locationText: string
 ): Promise<any> => {
-  try {
-    const parts: any[] = [];
+  if (!isGeminiConfigured()) {
+    throw new Error('GEMINI_API_KEY no está configurada en .env.local.');
+  }
 
-    base64Images.forEach(img => {
-      const cleanBase64 = img.split(',')[1] || img;
-      parts.push({
-        inlineData: {
-          mimeType: 'image/jpeg',
-          data: cleanBase64,
-        },
-      });
+  const parts: any[] = [];
+
+  base64Images.forEach(img => {
+    const parsed = parseDataUrlParts(img, 'image/jpeg');
+    parts.push({
+      inlineData: {
+        mimeType: parsed.mimeType,
+        data: parsed.data,
+      },
     });
+  });
 
-    const prompt = `
-      Act as a Swimming Pool Installation Site Surveyor.
-      Analyze these images of a backyard at location: ${locationText}.
+  const prompt = `
+      Act as a Swimming Pool Installation Site Surveyor in Spain.
+      Analyze these images of a backyard/plot. Location or client context: ${locationText || 'No especificada'}.
       
-      Provide a JSON object with the following analysis:
-      1. soilType: "Arcilla", "Arena", "Grava", or "Roca".
-      2. slope: Estimated degrees (0-5 is flat, 5-15 moderate, >15 steep).
-      3. drainage: "Bueno", "Regular", or "Malo".
-      4. barriers: List of physical obstacles (e.g., "Muro", "Árbol grande", "Acceso estrecho").
-      5. areaUtil: Estimated usable area in m2.
-      6. recomendacionIA: Summary text recommending pool orientation and type.
-      7. advertencias: List of critical warnings for construction (e.g., "Posible necesidad de muro contención").
-      8. costEstimates: Array of objects {concepto: string, valor: number} for estimated extra costs.
+      Respond in Spanish inside JSON values, and return ONLY a valid JSON object with these keys:
+      1. soilType: "Arcilla", "Arena", "Grava", "Roca", or "Tierra vegetal".
+      2. slope: Estimated degrees as a number (0-5 is flat, 5-15 moderate, >15 steep).
+      3. accesoMaquinaria: "bueno", "regular", or "malo" (access for mini-excavator and concrete/gunite truck).
+      4. drainage: "Bueno", "Regular", or "Malo".
+      5. barriers: Array of strings listing physical obstacles visible in the photo.
+      6. areaUtil: Estimated usable area in m2 as a number.
+      7. recomendacionIA: Concise technical summary in Spanish recommending excavation approach, slope handling, and pool orientation.
+      8. advertencias: Array of strings with critical warnings for construction.
+      9. costEstimates: Array of objects { "concepto": string, "valor": number } ONLY when real extra works are visible (otherwise []).
 
       Respond ONLY with the JSON object.
     `;
 
-    parts.push({ text: prompt });
+  parts.push({ text: prompt });
 
-    const response = await genAI.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: { parts: parts },
-      config: {
-        responseMimeType: 'application/json',
-      },
-    });
+  let lastError: unknown;
+  for (const modelName of TERRAIN_ANALYSIS_MODELS) {
+    try {
+      const response = await genAI.models.generateContent({
+        model: modelName,
+        contents: { parts },
+        config: {
+          responseMimeType: 'application/json',
+        },
+      });
 
-    return JSON.parse(response.text || '{}');
-  } catch (error) {
-    console.error('Terrain Analysis Error:', error);
-    throw error;
+      const parsed = JSON.parse(response.text || '{}');
+      return { ...parsed, _modelUsed: modelName };
+    } catch (error) {
+      console.warn(`Terrain Analysis fallback after error on ${modelName}:`, error);
+      lastError = error;
+    }
   }
+
+  console.error('Terrain Analysis Error:', lastError);
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('No se pudo analizar la fotografía del terreno con Gemini.');
 };
 
 /**
@@ -338,7 +516,7 @@ export const generateBusinessInsights = async (quotes: any[], products: any[]): 
     `;
 
     const response = await genAI.models.generateContent({
-      model: 'gemini-2.5-flash', // Supports thinking
+      model: 'gemini-flash-latest', // Supports thinking
       contents: prompt,
       config: {
         responseMimeType: 'application/json',

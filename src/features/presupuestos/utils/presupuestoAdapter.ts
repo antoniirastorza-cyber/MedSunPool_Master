@@ -185,6 +185,20 @@ export const presupuestoToQuotePayload = (
           }
         : undefined,
     comentarios: presupuesto.comentarios || '',
+    imagenProyectoUrl:
+      presupuesto.renderIaUrl ||
+      presupuesto.composicion3dUrl ||
+      presupuesto.captura3dUrl ||
+      presupuesto.fotoTerrenoUrl,
+    imagenProyectoEtiqueta: presupuesto.renderIaUrl
+      ? 'Render Fotorrealista IA'
+      : presupuesto.composicion3dUrl
+        ? 'Encaje 3D sobre Terreno'
+        : presupuesto.captura3dUrl
+          ? 'Vista 3D del Proyecto'
+          : presupuesto.fotoTerrenoUrl
+            ? 'Fotografía del Terreno'
+            : undefined,
     fecha: presupuesto.fechaCreacion || new Date(),
     updatedAt: presupuesto.fechaActualizacion,
     usuarioId: presupuesto.userId || '',
