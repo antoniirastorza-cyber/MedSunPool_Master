@@ -371,7 +371,7 @@ const PoolScene: React.FC<PoolSceneProps> = ({
               <meshPhysicalMaterial
                 color={coatingDesc.waterTint}
                 transparent
-                opacity={0.72}
+                opacity={0.58}
                 roughness={0.08}
                 metalness={0.02}
                 clearcoat={1}
@@ -386,7 +386,7 @@ const PoolScene: React.FC<PoolSceneProps> = ({
               <meshPhysicalMaterial
                 color={coatingDesc.waterTint}
                 transparent
-                opacity={0.28}
+                opacity={0.22}
                 roughness={0.15}
                 depthWrite={false}
                 side={THREE.DoubleSide}
@@ -463,6 +463,9 @@ const Pool3DUnifiedViewer: React.FC<Pool3DUnifiedViewerProps> = ({
       shapeName: geoms.contourData.shapeName,
       coatingLabel: coating.label,
       copingLabel: coping.label,
+      coatingColor: coating.baseColor,
+      copingColor: coping.baseColor,
+      waterColor: coating.waterTint,
     };
     geoms.floorGeo.dispose();
     geoms.innerWallsGeo.dispose();
@@ -553,8 +556,18 @@ const Pool3DUnifiedViewer: React.FC<Pool3DUnifiedViewerProps> = ({
                 ? `${summary.profMax.toFixed(2)} m`
                 : `${summary.profMin.toFixed(2)}→${summary.profMax.toFixed(2)} m`}
             </span>
-            <span className="bg-sky-950/80 backdrop-blur-sm text-sky-100 px-2.5 py-1 rounded-lg text-[11px] font-medium shadow-sm">
-              {summary.coatingLabel} · {summary.copingLabel}
+            <span className="bg-sky-950/80 backdrop-blur-sm text-sky-100 px-2.5 py-1 rounded-lg text-[11px] font-medium shadow-sm flex items-center gap-1.5">
+              <span
+                className="inline-block w-2.5 h-2.5 rounded-full border border-white/50 shrink-0"
+                style={{ backgroundColor: summary.coatingColor }}
+              />
+              <span>{summary.coatingLabel}</span>
+              <span className="opacity-50">·</span>
+              <span
+                className="inline-block w-2.5 h-2.5 rounded-full border border-white/50 shrink-0"
+                style={{ backgroundColor: summary.copingColor }}
+              />
+              <span>{summary.copingLabel}</span>
             </span>
             {escalera && escalera.tipo && escalera.tipo !== 'sin_escalera' && (
               <span className="bg-amber-50/95 text-amber-900 px-2.5 py-1 rounded-lg text-[11px] font-semibold shadow-sm border border-amber-200/80">
@@ -567,8 +580,16 @@ const Pool3DUnifiedViewer: React.FC<Pool3DUnifiedViewerProps> = ({
         {compact && (
           <div className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 bg-white/90 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-700 shadow-sm border border-slate-200">
             <Droplets size={12} className="text-cyan-600" />
+            <span
+              className="inline-block w-2.5 h-2.5 rounded-full border border-slate-300 shrink-0"
+              style={{ backgroundColor: summary.coatingColor }}
+            />
             <span>{summary.coatingLabel}</span>
             <span className="text-slate-400">·</span>
+            <span
+              className="inline-block w-2.5 h-2.5 rounded-full border border-slate-300 shrink-0"
+              style={{ backgroundColor: summary.copingColor }}
+            />
             <span>{summary.copingLabel}</span>
           </div>
         )}

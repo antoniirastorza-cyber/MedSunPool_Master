@@ -1,32 +1,30 @@
 import React, { useEffect, useState } from 'react';
+import AcabadoCatalogSelector from '../../../components/materials/AcabadoCatalogSelector';
 import Pool3DUnifiedViewer from '../../../components/visualization/Pool3DUnifiedViewer';
-import { usePresupuestos } from '../context/PresupuestosContext';
 import { getCoronaciones } from '../../../services/materialesService';
-import { Material } from '../types/presupuestos';
+import {
+  AcabadoSelectableItem,
+  normalizeAcabadosCatalog,
+  toPresupuestoMaterial,
+} from '../../../utils/acabadosHelpers';
+import { usePresupuestos } from '../context/PresupuestosContext';
 
 const SelectorCoronaciones: React.FC = () => {
   const { currentPresupuesto, updateCoronacion, nextStep, prevStep } = usePresupuestos();
   const selectedId = currentPresupuesto.coronacion?.id;
   const perimetro = currentPresupuesto.piscina?.metrosLineales || 0;
 
-  const [items, setItems] = useState<Material[]>([]);
+  const [items, setItems] = useState<AcabadoSelectableItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchItems = async () => {
       try {
         const data = await getCoronaciones(true); // onlyVisible
-        const mapped: Material[] = data.map(d => ({
-          id: d.id || '',
-          nombre: d.nombre,
-          tipo: d.material || 'piedra',
-          precio: d.precioML || 0,
-          color: '#e0e0e0',
-          imagenUrl: d.imagenes?.[0]?.url,
-        }));
-        setItems(mapped);
+        setItems(normalizeAcabadosCatalog(data, 'coronacion'));
       } catch (error) {
         console.error('Error cargando coronaciones:', error);
+        setItems(normalizeAcabadosCatalog([], 'coronacion'));
       } finally {
         setLoading(false);
       }
@@ -34,19 +32,19 @@ const SelectorCoronaciones: React.FC = () => {
     fetchItems();
   }, []);
 
-  const handleSelect = (mat: Material) => {
-    updateCoronacion(mat);
+  const handleSelect = (item: AcabadoSelectableItem) => {
+    updateCoronacion(toPresupuestoMaterial(item));
   };
 
   return (
     <div className="max-w-6xl mx-auto">
       <h2 className="text-2xl font-bold text-gray-800 mb-2 text-center">Borde / Coronación</h2>
       <p className="text-gray-500 text-center mb-6">
-        Calculado sobre <strong>{perimetro} m lineales</strong> de perímetro.
+        Calculado sobre <strong>{perimetro.toFixed(2)} m lineales</strong> de perímetro.
       </p>
 
       {currentPresupuesto.piscina && (
-        <div className="h-[250px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-slate-50 mb-8">
+        <div className="h-[260px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-slate-50 mb-8">
           <Pool3DUnifiedViewer
             shape={currentPresupuesto.piscina.forma}
             dims={currentPresupuesto.piscina.dimensiones}
@@ -61,45 +59,16 @@ const SelectorCoronaciones: React.FC = () => {
 
       {loading ? (
         <div className="text-center py-12">
-          <p className="text-gray-500">Cargando catálogo...</p>
+          <p className="text-gray-500">Cargando catálogo de coronaciones...</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {items.map(mat => (
-            <button
-              key={mat.id}
-              onClick={() => handleSelect(mat)}
-              className={`
-                relative flex flex-col rounded-xl overflow-hidden border-2 transition-all group p-4
-                ${selectedId === mat.id ? 'border-blue-500 bg-blue-50 ring-1 ring-blue-500' : 'border-gray-200 bg-white hover:border-blue-300'}
-              `}
-            >
-              <div className="flex items-center space-x-4 mb-4">
-                <div className="w-16 h-16 rounded-lg border border-gray-200 shadow-sm overflow-hidden flex-shrink-0 bg-gray-100">
-                  {mat.imagenUrl ? (
-                    <img
-                      src={mat.imagenUrl}
-                      alt={mat.nombre}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : null}
-                </div>
-                <div className="text-left">
-                  <h3 className="font-bold text-gray-800 leading-tight">{mat.nombre}</h3>
-                  <p className="text-xs text-gray-500 mt-1">{mat.precio}€/ml</p>
-                </div>
-              </div>
-
-              <div className="mt-auto text-right font-bold text-xl text-blue-900">
-                {Math.round(mat.precio * perimetro)}€
-              </div>
-
-              {selectedId === mat.id && (
-                <div className="absolute top-2 right-2 text-blue-500 font-bold">✓</div>
-              )}
-            </button>
-          ))}
-        </div>
+        <AcabadoCatalogSelector
+          tipo="coronacion"
+          items={items}
+          selectedId={selectedId}
+          onSelect={handleSelect}
+          medida={perimetro}
+        />
       )}
 
       <div className="flex justify-between mt-8 border-t border-gray-100 pt-6">

@@ -23,6 +23,7 @@ import {
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import FiltrationGroupSelector from '../../components/filtration/FiltrationGroupSelector';
+import AcabadoCatalogSelector from '../../components/materials/AcabadoCatalogSelector';
 import Pool2DBlueprint from '../../components/visualization/Pool2DBlueprint';
 import Pool3DViewer from '../../components/visualization/Pool3DViewerFinal';
 import { FIRESTORE_COLLECTIONS } from '../../constants/firestore';
@@ -45,6 +46,10 @@ import {
 } from '../../services/filtracionService';
 import { getPreciosBase } from '../../services/preciosBaseService';
 import { saveCustomQuote } from '../../services/presupuestosService';
+import {
+  normalizeAcabadosCatalog,
+  toPresupuestoMaterial,
+} from '../../utils/acabadosHelpers';
 import {
   ConfiguracionGeneral,
   GrupoFiltracion,
@@ -215,10 +220,21 @@ const CustomCalculator: React.FC = () => {
 
   // --- 3. Filtering Helpers ---
   const coatings = useMemo(
-    () => catalogItems.filter(i => i.tipo === 'recubrimiento'),
+    () =>
+      normalizeAcabadosCatalog(
+        catalogItems.filter(i => i.tipo === 'recubrimiento'),
+        'recubrimiento'
+      ),
     [catalogItems]
   );
-  const copings = useMemo(() => catalogItems.filter(i => i.tipo === 'coronacion'), [catalogItems]);
+  const copings = useMemo(
+    () =>
+      normalizeAcabadosCatalog(
+        catalogItems.filter(i => i.tipo === 'coronacion'),
+        'coronacion'
+      ),
+    [catalogItems]
+  );
   const selectedCoatingItem = useMemo(
     () => coatings.find(c => c.id === selectedIds.recubrimiento),
     [coatings, selectedIds.recubrimiento]
@@ -272,9 +288,9 @@ const CustomCalculator: React.FC = () => {
     const skimmersCost = calculateExtraSkimmersCost(extraSkimmers, activeSkimmerOption.precio);
     const eqCost = groupCost + skimmersCost;
 
-    const coating = catalogItems.find(i => i.id === selectedIds.recubrimiento);
+    const coating = coatings.find(i => i.id === selectedIds.recubrimiento);
     const coatingCost = coating ? coating.precio * metrics.area : 0;
-    const coping = catalogItems.find(i => i.id === selectedIds.coronacion);
+    const coping = copings.find(i => i.id === selectedIds.coronacion);
     const copingCost = coping ? coping.precio * metrics.perimeter : 0;
 
     const extrasCost = selectedIds.extras.reduce((acc, id) => {
@@ -306,6 +322,8 @@ const CustomCalculator: React.FC = () => {
     quality,
     config,
     catalogItems,
+    coatings,
+    copings,
     preciosBase,
     filtrationGroups,
     extraSkimmers,
@@ -402,7 +420,7 @@ const CustomCalculator: React.FC = () => {
       {/* MAIN CONTENT: 3 PANE LAYOUT */}
       <div className="flex flex-1 overflow-hidden">
         {/* LEFT: CONFIGURATION WIZARD (Scrollable) */}
-        <div className="w-full lg:w-1/3 border-r border-gray-200 bg-gray-50 overflow-y-auto p-6">
+        <div className="w-full lg:w-[380px] xl:w-[420px] shrink-0 border-r border-gray-200 bg-gray-50 overflow-y-auto p-6">
           {/* Step 0: Shape */}
           {step === 0 && (
             <div className="animate-fadeIn">
@@ -673,58 +691,58 @@ const CustomCalculator: React.FC = () => {
 
           {/* Step 3: Coating/Coping */}
           {step === 3 && (
-            <div className="animate-fadeIn space-y-4">
-              <h3 className="font-bold text-navy">4. Acabados</h3>
-              <label className="block text-xs font-bold text-gray-500">Recubrimiento (Vaso)</label>
-              <div className="grid grid-cols-2 gap-2">
-                {coatings.map(p => {
-                  const imgUrl =
-                    p.imagenes && Array.isArray(p.imagenes) && p.imagenes.length > 0
-                      ? p.imagenes[0].url
-                      : p.image;
-                  return (
-                    <div
-                      key={p.id}
-                      onClick={() => setSelectedIds({ ...selectedIds, recubrimiento: p.id })}
-                      className={`p-2 border rounded bg-white text-center cursor-pointer ${selectedIds.recubrimiento === p.id ? 'border-cyan ring-1 ring-cyan' : ''}`}
-                    >
-                      {imgUrl && (
-                        <img src={imgUrl} className="w-full h-16 object-cover rounded mb-1" />
-                      )}
-                      <div className="text-xs font-bold">{p.nombre}</div>
-                      <div className="text-xs text-navy mt-1 font-mono">
-                        {p.precio.toFixed(2)} €/m²
-                      </div>
-                    </div>
-                  );
-                })}
+            <div className="animate-fadeIn space-y-5">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-navy">4. Acabados</h3>
+                <span className="text-[11px] text-slate-500">
+                  {metrics.area} m² vaso · {metrics.perimeter} ml borde
+                </span>
               </div>
-              <label className="block text-xs font-bold text-gray-500 mt-4">
-                Coronación (Borde)
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {copings.map(p => {
-                  const imgUrl =
-                    p.imagenes && Array.isArray(p.imagenes) && p.imagenes.length > 0
-                      ? p.imagenes[0].url
-                      : p.image;
 
-                  return (
-                    <div
-                      key={p.id}
-                      onClick={() => setSelectedIds({ ...selectedIds, coronacion: p.id })}
-                      className={`p-2 border rounded bg-white text-center cursor-pointer ${selectedIds.coronacion === p.id ? 'border-cyan ring-1 ring-cyan' : ''}`}
-                    >
-                      {imgUrl && (
-                        <img src={imgUrl} className="w-full h-16 object-cover rounded mb-1" />
-                      )}
-                      <div className="text-xs font-bold">{p.nombre}</div>
-                      <div className="text-xs text-navy mt-1 font-mono">
-                        {p.precio.toFixed(2)} €/ml
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold text-gray-600 uppercase">
+                    Recubrimiento (Vaso)
+                  </label>
+                  {selectedCoatingItem && (
+                    <span className="text-[11px] font-semibold text-cyan-800">
+                      {selectedCoatingItem.nombre} ({selectedCoatingItem.precio} €/m²)
+                    </span>
+                  )}
+                </div>
+                <AcabadoCatalogSelector
+                  tipo="recubrimiento"
+                  items={coatings}
+                  selectedId={selectedIds.recubrimiento}
+                  onSelect={item =>
+                    setSelectedIds(prev => ({ ...prev, recubrimiento: item.id }))
+                  }
+                  medida={metrics.area}
+                  compact
+                />
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-gray-200">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold text-gray-600 uppercase">
+                    Coronación (Borde)
+                  </label>
+                  {selectedCopingItem && (
+                    <span className="text-[11px] font-semibold text-cyan-800">
+                      {selectedCopingItem.nombre} ({selectedCopingItem.precio} €/ml)
+                    </span>
+                  )}
+                </div>
+                <AcabadoCatalogSelector
+                  tipo="coronacion"
+                  items={copings}
+                  selectedId={selectedIds.coronacion}
+                  onSelect={item =>
+                    setSelectedIds(prev => ({ ...prev, coronacion: item.id }))
+                  }
+                  medida={metrics.perimeter}
+                  compact
+                />
               </div>
             </div>
           )}
@@ -818,33 +836,17 @@ const CustomCalculator: React.FC = () => {
         </div>
 
         {/* CENTER: 3D VISUALIZER */}
-        <div className="hidden md:block md:w-1/3 lg:w-1/2 bg-gray-200 relative">
+        <div className="hidden md:block md:flex-1 min-w-0 bg-gray-200 relative">
           <Pool3DViewer
             shape={shape}
             dims={dims}
             textureUrl={selectedCoatingItem?.imagenUrl}
             copingUrl={selectedCopingItem?.imagenUrl}
             recubrimiento={
-              selectedCoatingItem
-                ? {
-                    id: selectedCoatingItem.id,
-                    nombre: selectedCoatingItem.nombre,
-                    tipo: selectedCoatingItem.nombre,
-                    precio: selectedCoatingItem.precio,
-                    imagenUrl: selectedCoatingItem.imagenUrl,
-                  }
-                : null
+              selectedCoatingItem ? toPresupuestoMaterial(selectedCoatingItem) : null
             }
             coronacion={
-              selectedCopingItem
-                ? {
-                    id: selectedCopingItem.id,
-                    nombre: selectedCopingItem.nombre,
-                    tipo: selectedCopingItem.nombre,
-                    precio: selectedCopingItem.precio,
-                    imagenUrl: selectedCopingItem.imagenUrl,
-                  }
-                : null
+              selectedCopingItem ? toPresupuestoMaterial(selectedCopingItem) : null
             }
           />
         </div>

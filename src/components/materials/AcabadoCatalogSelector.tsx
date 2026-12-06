@@ -1,0 +1,337 @@
+import { Check, Droplets, ExternalLink } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { GAMAS_ACABADOS_ORDER, GamaAcabado } from '../../data/acabadosCatalogoBase';
+import { AcabadoSelectableItem, groupAcabadosByFamily } from '../../utils/acabadosHelpers';
+
+interface AcabadoCatalogSelectorProps {
+  tipo: 'recubrimiento' | 'coronacion';
+  items: AcabadoSelectableItem[];
+  selectedId?: string;
+  onSelect: (item: AcabadoSelectableItem) => void;
+  medida?: number;
+  incluidoEnImpermeabilizacion?: boolean;
+  compact?: boolean;
+}
+
+const fmt = (n: number) =>
+  n.toLocaleString('es-ES', {
+    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+
+const GAMA_BADGE_CLASS: Record<GamaAcabado, string> = {
+  Básico: 'bg-slate-100 text-slate-700 border-slate-200',
+  Medio: 'bg-sky-50 text-sky-700 border-sky-200',
+  Extra: 'bg-amber-50 text-amber-800 border-amber-200',
+};
+
+function getSwatchStyle(item: AcabadoSelectableItem): React.CSSProperties {
+  const base = item.colorHex;
+  const sec = item.colorSecundarioHex || item.colorHex;
+  const grout = item.colorJuntaHex || item.colorHex;
+
+  switch (item.texturaTipo) {
+    case 'gresite':
+      return {
+        backgroundColor: base,
+        backgroundImage: `
+          linear-gradient(to right, ${grout} 1px, transparent 1px),
+          linear-gradient(to bottom, ${grout} 1px, transparent 1px),
+          radial-gradient(circle at 30% 30%, ${sec} 22%, transparent 23%)
+        `,
+        backgroundSize: '10px 10px, 10px 10px, 20px 20px',
+      };
+    case 'porcelanico':
+      return {
+        backgroundColor: base,
+        backgroundImage: `
+          linear-gradient(to right, ${grout} 1.5px, transparent 1.5px),
+          linear-gradient(to bottom, ${grout} 1.5px, transparent 1.5px),
+          linear-gradient(135deg, ${base} 45%, ${sec} 55%)
+        `,
+        backgroundSize: '26px 26px, 26px 26px, 100% 100%',
+      };
+    case 'microcemento':
+      return {
+        backgroundColor: base,
+        backgroundImage: `radial-gradient(circle at 25% 35%, ${sec} 0%, transparent 55%), radial-gradient(circle at 75% 70%, ${sec} 0%, transparent 50%)`,
+      };
+    case 'composite':
+    case 'madera':
+      return {
+        backgroundColor: base,
+        backgroundImage: `repeating-linear-gradient(to bottom, ${base} 0px, ${base} 7px, ${sec} 7px, ${sec} 11px, ${grout} 11px, ${grout} 13px)`,
+      };
+    case 'hormigon':
+    case 'piedra':
+      return {
+        backgroundColor: base,
+        backgroundImage: `
+          linear-gradient(to right, ${grout} 1px, transparent 1px),
+          linear-gradient(to bottom, ${grout} 1px, transparent 1px),
+          linear-gradient(125deg, ${base} 35%, ${sec} 75%)
+        `,
+        backgroundSize: '36px 18px, 36px 18px, 100% 100%',
+      };
+    case 'liner':
+    default:
+      return {
+        background: `linear-gradient(135deg, ${base} 0%, ${sec} 100%)`,
+      };
+  }
+}
+
+export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
+  tipo,
+  items,
+  selectedId,
+  onSelect,
+  medida = 0,
+  incluidoEnImpermeabilizacion = false,
+  compact = false,
+}) => {
+  const groups = useMemo(() => groupAcabadosByFamily(items, tipo), [items, tipo]);
+  const unitLabel = tipo === 'recubrimiento' ? '€/m²' : '€/ml';
+
+  const selectedItem = useMemo(
+    () => items.find(i => i.id === selectedId),
+    [items, selectedId]
+  );
+
+  const [activeFamilia, setActiveFamilia] = useState<string>(
+    () => selectedItem?.familia || groups[0]?.familia || ''
+  );
+  const [activeGama, setActiveGama] = useState<'Todas' | GamaAcabado>('Todas');
+
+  useEffect(() => {
+    if (selectedItem?.familia) {
+      setActiveFamilia(selectedItem.familia);
+    } else if (!activeFamilia && groups[0]?.familia) {
+      setActiveFamilia(groups[0].familia);
+    }
+  }, [selectedItem?.familia, groups, activeFamilia]);
+
+  const currentGroup = useMemo(
+    () => groups.find(g => g.familia === activeFamilia) || groups[0],
+    [groups, activeFamilia]
+  );
+
+  const visibleModels = useMemo(() => {
+    if (!currentGroup) return [];
+    if (activeGama === 'Todas') return currentGroup.items;
+    return currentGroup.items.filter(i => i.gama === activeGama);
+  }, [currentGroup, activeGama]);
+
+  if (groups.length === 0) {
+    return (
+      <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-800">
+        No hay acabados visibles disponibles para este catálogo.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {/* 1. Tarjetas de Familia ("Desde XX €/m²" o "Desde XX €/ml") */}
+      <div className={`grid gap-2 ${compact ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-4'}`}>
+        {groups.map(group => {
+          const isFamilyActive = currentGroup?.familia === group.familia;
+          const hasSelectedInside = selectedItem?.familia === group.familia;
+
+          return (
+            <button
+              key={group.familia}
+              type="button"
+              onClick={() => {
+                setActiveFamilia(group.familia);
+                setActiveGama('Todas');
+              }}
+              className={`p-3 rounded-xl border text-left transition-all flex flex-col gap-1.5 ${
+                isFamilyActive
+                  ? 'border-cyan bg-white shadow-sm ring-1 ring-cyan'
+                  : 'border-gray-200 bg-white/80 hover:border-slate-300 hover:bg-white'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-1">
+                <span className={`font-bold text-navy leading-tight ${compact ? 'text-xs' : 'text-sm'}`}>
+                  {group.label}
+                </span>
+                {hasSelectedInside && (
+                  <span className="w-4 h-4 rounded-full bg-cyan text-white flex items-center justify-center shrink-0">
+                    <Check size={10} />
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1 my-0.5">
+                {group.previewColors.map(hex => (
+                  <span
+                    key={hex}
+                    className="w-3.5 h-3.5 rounded-full border border-black/15 shadow-xs"
+                    style={{ backgroundColor: hex }}
+                    title={hex}
+                  />
+                ))}
+              </div>
+
+              <div className="mt-auto flex items-baseline justify-between gap-1 pt-1 border-t border-slate-100">
+                <span className="text-[11px] font-bold text-emerald-700">
+                  Desde {fmt(group.minPrice)} {unitLabel}
+                </span>
+                <span className="text-[10px] text-slate-400">{group.items.length} col.</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 2. Filtro por Gama (Básico | Medio | Extra) */}
+      {currentGroup && (
+        <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-navy">{currentGroup.label}</div>
+              {!compact && currentGroup.descripcion && (
+                <p className="text-[11px] text-slate-500">{currentGroup.descripcion}</p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setActiveGama('Todas')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                  activeGama === 'Todas'
+                    ? 'bg-navy text-white border-navy'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                Todas ({currentGroup.items.length})
+              </button>
+              {GAMAS_ACABADOS_ORDER.map(gama => {
+                const gamaPrice = currentGroup.gamaMinPrices[gama];
+                if (gamaPrice === undefined) return null;
+                return (
+                  <button
+                    key={gama}
+                    type="button"
+                    onClick={() => setActiveGama(gama)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                      activeGama === gama
+                        ? 'bg-cyan text-white border-cyan'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {gama} · {fmt(gamaPrice)}€
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 3. Cuadrícula de muestras reales de color (swatches) */}
+          <div className={`grid gap-2.5 ${compact ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'}`}>
+            {visibleModels.map(item => {
+              const isSelected = selectedId === item.id;
+              const subtotal = medida > 0 ? item.precio * medida : 0;
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelect(item)}
+                  className={`group relative flex flex-col rounded-xl border-2 text-left overflow-hidden transition-all bg-white ${
+                    isSelected
+                      ? 'border-cyan shadow-md ring-1 ring-cyan'
+                      : 'border-slate-200 hover:border-sky-300'
+                  }`}
+                >
+                  {/* Muestra visual procedural CSS del acabado + gota de agua */}
+                  <div
+                    className={`${compact ? 'h-14' : 'h-20'} w-full relative border-b border-black/10`}
+                    style={getSwatchStyle(item)}
+                  >
+                    <span
+                      className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold border shadow-xs ${
+                        GAMA_BADGE_CLASS[item.gama]
+                      }`}
+                    >
+                      {item.gama}
+                    </span>
+
+                    {item.aguaTinteHex && (
+                      <span
+                        className="absolute bottom-1.5 left-1.5 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-white/90 backdrop-blur-xs text-[9px] font-semibold text-slate-700 shadow-xs"
+                        title={`Tinte agua 3D: ${item.aguaTinteHex}`}
+                      >
+                        <Droplets size={10} style={{ color: item.aguaTinteHex }} />
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-black/15"
+                          style={{ backgroundColor: item.aguaTinteHex }}
+                        />
+                      </span>
+                    )}
+
+                    {isSelected && (
+                      <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-cyan text-white flex items-center justify-center shadow">
+                        <Check size={12} />
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Información del modelo */}
+                  <div className="p-2.5 flex-1 flex flex-col w-full">
+                    <div className="flex items-start justify-between gap-1.5">
+                      <div className="font-bold text-slate-800 text-xs leading-snug">
+                        {item.nombre}
+                      </div>
+                      <span className="font-mono font-bold text-navy text-xs whitespace-nowrap">
+                        {fmt(item.precio)} {unitLabel}
+                      </span>
+                    </div>
+
+                    {(item.fabricante || item.serie) && (
+                      <div className="text-[11px] text-slate-500 mt-0.5 flex items-center justify-between gap-1">
+                        <span className="truncate">
+                          {[item.fabricante, item.serie].filter(Boolean).join(' · ')}
+                        </span>
+                        {!compact && item.urlFabricante && (
+                          <a
+                            href={item.urlFabricante}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={e => e.stopPropagation()}
+                            className="text-sky-600 hover:text-sky-800 shrink-0"
+                            title="Ver ficha del fabricante"
+                          >
+                            <ExternalLink size={11} />
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="mt-auto pt-1.5 mt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px]">
+                      <span className="font-mono text-slate-400 uppercase">{item.colorHex}</span>
+                      {medida > 0 && (
+                        <span className="font-bold text-slate-700">
+                          {incluidoEnImpermeabilizacion
+                            ? 'Incluido'
+                            : `${subtotal.toLocaleString('es-ES', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })} €`}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default AcabadoCatalogSelector;

@@ -607,13 +607,28 @@ export interface Recubrimiento {
   categoria_id: string; // Referencia a CategoriaPrecioRecubrimiento
   calidad?: string;
   visible: boolean;
+  activo?: boolean;
   comentarios?: string;
   imagenes: ProductImage[];
   ancho?: number;
   largo?: number;
   unidadMedida?: string; // 'm²'
+  unidad?: 'm2' | 'ml' | string;
   tipoSuperficie?: string; // 'superficie_mojada'
   ordenVisualizacion?: number;
+
+  // Catálogo estructurado (3 gamas + colores 3D)
+  familia?: string;
+  gama?: 'Básico' | 'Medio' | 'Extra' | string;
+  precio?: number;
+  colorHex?: string;
+  colorSecundarioHex?: string;
+  colorJuntaHex?: string;
+  aguaTinteHex?: string;
+  texturaTipo?: string;
+  fabricante?: string;
+  serie?: string;
+  urlFabricante?: string;
 
   // Campos legacy (mantener para compatibilidad)
   categoria?: string;
@@ -628,14 +643,28 @@ export interface Coronacion {
   categoria_id: string; // Referencia a CategoriaPrecioCoronacion
   calidad?: string;
   visible: boolean;
+  activo?: boolean;
   comentarios?: string;
   imagenes: ProductImage[];
   ancho?: number;
   largo?: number;
   grosor?: number;
   unidadMedida?: string; // 'ml'
+  unidad?: 'm2' | 'ml' | string;
   tipoPerimetro?: string; // 'perimetro_coronacion'
   ordenVisualizacion?: number;
+
+  // Catálogo estructurado (3 gamas + colores 3D)
+  familia?: string;
+  gama?: 'Básico' | 'Medio' | 'Extra' | string;
+  precio?: number;
+  colorHex?: string;
+  colorSecundarioHex?: string;
+  colorJuntaHex?: string;
+  texturaTipo?: string;
+  fabricante?: string;
+  serie?: string;
+  urlFabricante?: string;
 
   // Campos legacy (mantener para compatibilidad)
   categoria?: string;

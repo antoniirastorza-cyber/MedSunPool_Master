@@ -1,6 +1,7 @@
 import { collection, DocumentData, getDocs, query, where } from 'firebase/firestore';
 import { FIRESTORE_COLLECTIONS } from '../constants/firestore';
 import { CatalogFilters, CatalogItemType, UnifiedCatalogItem } from '../types/catalog';
+import { pickPositivePrice } from '../utils/acabadosHelpers';
 import { db } from './firebase';
 
 class CatalogService {
@@ -43,15 +44,16 @@ class CatalogService {
             nombre: data.nombre || data.name || 'Sin Nombre',
             descripcion: data.descripcion || data.description,
             unidad: data.unidad || 'ud',
-            precio:
-              data.precio ??
-              data.precio_base ??
-              data.price ??
-              data.precioM2 ??
-              data.precioML ??
-              data.precio_base_por_kw ??
-              data.precio_base_por_m2 ??
-              0,
+            precio: pickPositivePrice(
+              data.precio,
+              data.precioM2,
+              data.precioML,
+              data.precio_base,
+              data.precioBase,
+              data.price,
+              data.precio_base_por_kw,
+              data.precio_base_por_m2
+            ),
             categoria_id: data.categoria_id || categoriaId, // Usar el del doc si existe, sino el default
             categoria_nombre: data.categoria_nombre || categoriaNombreDefault,
             visible: isActive,

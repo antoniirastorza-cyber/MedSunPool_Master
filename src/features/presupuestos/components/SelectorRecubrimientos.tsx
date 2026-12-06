@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import AcabadoCatalogSelector from '../../../components/materials/AcabadoCatalogSelector';
 import Pool3DUnifiedViewer from '../../../components/visualization/Pool3DUnifiedViewer';
 import {
   getImpermeabilizacionesCatalogo,
@@ -6,8 +7,13 @@ import {
 } from '../../../services/impermeabilizacionesService';
 import { getRecubrimientos } from '../../../services/materialesService';
 import { ImpermeabilizacionBase, ImpermeabilizacionTipo } from '../../../types';
+import {
+  AcabadoSelectableItem,
+  normalizeAcabadosCatalog,
+  toPresupuestoMaterial,
+} from '../../../utils/acabadosHelpers';
 import { usePresupuestos } from '../context/PresupuestosContext';
-import { ImpermeabilizacionSeleccion, Material } from '../types/presupuestos';
+import { ImpermeabilizacionSeleccion } from '../types/presupuestos';
 
 const fmt = (n: number) =>
   n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -29,7 +35,7 @@ const SelectorRecubrimientos: React.FC = () => {
   const [sistemas, setSistemas] = useState<ImpermeabilizacionTipo[]>([]);
   const [mallas, setMallas] = useState<ImpermeabilizacionTipo[]>([]);
   const [bases, setBases] = useState<ImpermeabilizacionBase[]>([]);
-  const [recubrimientos, setRecubrimientos] = useState<Material[]>([]);
+  const [recubrimientos, setRecubrimientos] = useState<AcabadoSelectableItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,15 +51,8 @@ const SelectorRecubrimientos: React.FC = () => {
       setMallas(impData.mallas);
       setBases(impData.bases);
 
-      const mappedRec: Material[] = recData.map(d => ({
-        id: d.id || '',
-        nombre: d.nombre,
-        tipo: d.material || 'recubrimiento',
-        precio: d.precioM2 || 0,
-        color: '#e0e0e0',
-        imagenUrl: d.imagenes?.[0]?.url,
-      }));
-      setRecubrimientos(mappedRec);
+      const normalized = normalizeAcabadosCatalog(recData, 'recubrimiento');
+      setRecubrimientos(normalized);
     } catch (err) {
       console.error('Error cargando impermeabilizaciones/recubrimientos:', err);
       setError('No se pudo cargar el catálogo de impermeabilización y recubrimientos desde Firestore.');
@@ -116,8 +115,8 @@ const SelectorRecubrimientos: React.FC = () => {
     });
   };
 
-  const handleSelectRecubrimiento = (mat: Material) => {
-    updateRecubrimiento(mat);
+  const handleSelectRecubrimiento = (item: AcabadoSelectableItem) => {
+    updateRecubrimiento(toPresupuestoMaterial(item));
   };
 
   const canContinue = Boolean(
@@ -145,7 +144,7 @@ const SelectorRecubrimientos: React.FC = () => {
             impermeabilizacion={selectedImp}
             coronacion={currentPresupuesto.coronacion}
             escalera={currentPresupuesto.escalera}
-            initialShowWater={false}
+            initialShowWater
             compact
           />
         </div>
@@ -354,56 +353,14 @@ const SelectorRecubrimientos: React.FC = () => {
               )}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-6">
-              {recubrimientos.map(mat => (
-                <button
-                  key={mat.id}
-                  type="button"
-                  onClick={() => handleSelectRecubrimiento(mat)}
-                  className={`relative flex flex-col rounded-xl overflow-hidden border-2 transition-all group ${
-                    selectedRecId === mat.id
-                      ? 'border-blue-500 shadow-lg scale-[1.02]'
-                      : 'border-gray-100 hover:border-gray-300 shadow-sm'
-                  }`}
-                >
-                  <div className="h-36 w-full bg-gray-100 relative">
-                    {mat.imagenUrl ? (
-                      <img
-                        src={mat.imagenUrl}
-                        alt={mat.nombre}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-gray-300 bg-gray-50">
-                        No img
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="p-4 bg-white flex-1 flex flex-col w-full text-left">
-                    <h4 className="font-bold text-gray-800 mb-1">{mat.nombre}</h4>
-                    <p className="text-xs text-blue-600 font-semibold mb-2 capitalize">
-                      {mat.tipo}
-                    </p>
-
-                    <div className="mt-auto pt-3 border-t border-gray-100 flex justify-between items-center text-sm">
-                      <span className="text-gray-500">{mat.precio} €/m²</span>
-                      <span className="font-bold text-gray-900">
-                        {desglose.recubrimientoIncluidoEnImpermeabilizacion
-                          ? 'Incluido'
-                          : `${fmt(mat.precio * superficie)} €`}
-                      </span>
-                    </div>
-                  </div>
-
-                  {selectedRecId === mat.id && (
-                    <div className="absolute top-2 right-2 bg-blue-500 text-white rounded-full p-1 shadow-md">
-                      ✓
-                    </div>
-                  )}
-                </button>
-              ))}
-            </div>
+            <AcabadoCatalogSelector
+              tipo="recubrimiento"
+              items={recubrimientos}
+              selectedId={selectedRecId}
+              onSelect={handleSelectRecubrimiento}
+              medida={superficie}
+              incluidoEnImpermeabilizacion={desglose.recubrimientoIncluidoEnImpermeabilizacion}
+            />
           </section>
         </>
       )}

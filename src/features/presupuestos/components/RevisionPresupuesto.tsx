@@ -197,16 +197,41 @@ const RevisionPresupuesto: React.FC = () => {
                 </div>
                 <div>
                   <span className="text-gray-500 block">Recubrimiento</span>
-                  <span className="font-semibold">
-                    {desglose.recubrimientoIncluidoEnImpermeabilizacion
-                      ? 'Incluido en sistema integral'
-                      : currentPresupuesto.recubrimiento?.nombre || 'No seleccionado'}
+                  <span className="font-semibold flex items-center gap-1.5">
+                    {!desglose.recubrimientoIncluidoEnImpermeabilizacion &&
+                      (currentPresupuesto.recubrimiento?.colorHex ||
+                        currentPresupuesto.recubrimiento?.color) && (
+                        <span
+                          className="inline-block w-3 h-3 rounded-full border border-slate-300 shrink-0"
+                          style={{
+                            backgroundColor:
+                              currentPresupuesto.recubrimiento.colorHex ||
+                              currentPresupuesto.recubrimiento.color,
+                          }}
+                        />
+                      )}
+                    <span>
+                      {desglose.recubrimientoIncluidoEnImpermeabilizacion
+                        ? 'Incluido en sistema integral'
+                        : currentPresupuesto.recubrimiento?.nombre || 'No seleccionado'}
+                    </span>
                   </span>
                 </div>
                 <div>
                   <span className="text-gray-500 block">Coronación</span>
-                  <span className="font-semibold">
-                    {currentPresupuesto.coronacion?.nombre || 'No seleccionada'}
+                  <span className="font-semibold flex items-center gap-1.5">
+                    {(currentPresupuesto.coronacion?.colorHex ||
+                      currentPresupuesto.coronacion?.color) && (
+                      <span
+                        className="inline-block w-3 h-3 rounded-full border border-slate-300 shrink-0"
+                        style={{
+                          backgroundColor:
+                            currentPresupuesto.coronacion.colorHex ||
+                            currentPresupuesto.coronacion.color,
+                        }}
+                      />
+                    )}
+                    <span>{currentPresupuesto.coronacion?.nombre || 'No seleccionada'}</span>
                   </span>
                 </div>
                 <div>

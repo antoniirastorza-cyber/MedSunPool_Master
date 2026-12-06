@@ -81,6 +81,17 @@ export interface Material {
   precio: number; // Precio por m2 o m lineal
   imagenUrl?: string;
   color?: string;
+  familia?: string;
+  gama?: string;
+  unidad?: string;
+  colorHex?: string;
+  colorSecundarioHex?: string;
+  colorJuntaHex?: string;
+  aguaTinteHex?: string;
+  texturaTipo?: string;
+  fabricante?: string;
+  serie?: string;
+  urlFabricante?: string;
 }
 
 export type TipoPlaya =

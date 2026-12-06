@@ -40,13 +40,67 @@ export interface CopingMaterialDescriptor {
 const isUsableHex = (c?: string): c is string =>
   typeof c === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c.trim());
 
+const normalizeHex6 = (hex: string): string => {
+  const raw = hex.trim().replace('#', '');
+  if (raw.length === 3) {
+    return `#${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}`.toLowerCase();
+  }
+  return `#${raw.toLowerCase()}`;
+};
+
 const pickCustomColor = (c?: string): string | undefined => {
   if (!isUsableHex(c)) return undefined;
-  const norm = c.trim().toLowerCase();
+  const norm = normalizeHex6(c);
   // Ignorar el gris placeholder por defecto de SelectorRecubrimientos/Coronaciones
   if (norm === '#e0e0e0' || norm === '#e5e7eb') return undefined;
   return norm;
 };
+
+const hexToRgb = (hex: string): [number, number, number] => {
+  const clean = normalizeHex6(hex).slice(1);
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+};
+
+const rgbToHex = (r: number, g: number, b: number): string => {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return `#${[clamp(r), clamp(g), clamp(b)]
+    .map(v => v.toString(16).padStart(2, '0'))
+    .join('')}`;
+};
+
+export function mixHexColors(hexA: string, hexB: string, t = 0.5): string {
+  if (!isUsableHex(hexA) || !isUsableHex(hexB)) return hexA;
+  const [r1, g1, b1] = hexToRgb(hexA);
+  const [r2, g2, b2] = hexToRgb(hexB);
+  const ratio = Math.max(0, Math.min(1, t));
+  return rgbToHex(r1 + (r2 - r1) * ratio, g1 + (g2 - g1) * ratio, b1 + (b2 - b1) * ratio);
+}
+
+export function adjustHexLightness(hex: string, delta: number): string {
+  if (!isUsableHex(hex)) return hex;
+  const target = delta >= 0 ? '#ffffff' : '#000000';
+  return mixHexColors(hex, target, Math.min(0.85, Math.abs(delta)));
+}
+
+const VALID_COATING_PATTERNS: readonly CoatingPattern[] = [
+  'gresite',
+  'liner',
+  'porcelanico',
+  'microcemento',
+  'epoxi',
+  'pintura',
+];
+
+const VALID_COPING_PATTERNS: readonly CopingPattern[] = [
+  'piedra',
+  'composite',
+  'madera',
+  'hormigon',
+];
 
 export function resolveCoatingMaterialDescriptor(input?: {
   recubrimiento?: Material | null;
@@ -54,8 +108,24 @@ export function resolveCoatingMaterialDescriptor(input?: {
   textureUrl?: string;
   materialName?: string;
   color?: string;
+  colorHex?: string;
+  colorSecundarioHex?: string;
+  colorJuntaHex?: string;
+  aguaTinteHex?: string;
+  texturaTipo?: string;
 }): CoatingMaterialDescriptor {
-  const { recubrimiento, impermeabilizacion, textureUrl, materialName, color } = input || {};
+  const {
+    recubrimiento,
+    impermeabilizacion,
+    textureUrl,
+    materialName,
+    color,
+    colorHex,
+    colorSecundarioHex,
+    colorJuntaHex,
+    aguaTinteHex,
+    texturaTipo,
+  } = input || {};
 
   // Prioridad: acabado seleccionado si no hay impermeabilización integral;
   // si hay recubrimiento explícito tras impermeabilización base, manda el recubrimiento.
@@ -67,96 +137,129 @@ export function resolveCoatingMaterialDescriptor(input?: {
     impermeabilizacion?.tipo ||
     'gresite';
 
-  const key = `${sourceLabel} ${recubrimiento?.tipo || ''} ${impermeabilizacion?.tipo || ''}`.toLowerCase();
-  const customColor = pickCustomColor(recubrimiento?.color || color);
+  const explicitPatternRaw = (recubrimiento?.texturaTipo || texturaTipo || '')
+    .toLowerCase()
+    .trim() as CoatingPattern;
+  const key = `${recubrimiento?.familia || ''} ${sourceLabel} ${recubrimiento?.tipo || ''} ${impermeabilizacion?.tipo || ''}`.toLowerCase();
+
+  const customColor = pickCustomColor(
+    recubrimiento?.colorHex || colorHex || recubrimiento?.color || color
+  );
+  const customSecondary = pickCustomColor(
+    recubrimiento?.colorSecundarioHex || colorSecundarioHex
+  );
+  const customGrout = pickCustomColor(recubrimiento?.colorJuntaHex || colorJuntaHex);
+  const customWaterTint = pickCustomColor(recubrimiento?.aguaTinteHex || aguaTinteHex);
   const remoteUrl = textureUrl || recubrimiento?.imagenUrl || undefined;
 
-  if (key.includes('liner') || key.includes('lamina') || key.includes('lámina')) {
-    return {
-      pattern: 'liner',
-      label: recubrimiento?.nombre || impermeabilizacion?.nombre || 'Liner PVC Armado',
-      baseColor: customColor || '#0891b2',
+  let pattern: CoatingPattern = 'gresite';
+  if (VALID_COATING_PATTERNS.includes(explicitPatternRaw)) {
+    pattern = explicitPatternRaw;
+  } else if (key.includes('liner') || key.includes('lamina') || key.includes('lámina')) {
+    pattern = 'liner';
+  } else if (key.includes('porcel') || key.includes('ceram') || key.includes('cerám')) {
+    pattern = 'porcelanico';
+  } else if (key.includes('micro') || key.includes('cemento')) {
+    pattern = 'microcemento';
+  } else if (key.includes('epox')) {
+    pattern = 'epoxi';
+  } else if (key.includes('pintura') || key.includes('cloro')) {
+    pattern = 'pintura';
+  }
+
+  const defaultsByPattern: Record<
+    CoatingPattern,
+    Omit<CoatingMaterialDescriptor, 'pattern' | 'label' | 'remoteUrl'>
+  > = {
+    liner: {
+      baseColor: '#0891b2',
       accentColor: '#22d3ee',
       groutColor: '#0e7490',
       roughness: 0.34,
       metalness: 0.04,
       tileRepeatMeters: 1.4,
       waterTint: '#06b6d4',
-      remoteUrl,
-    };
-  }
-
-  if (key.includes('porcel') || key.includes('ceram') || key.includes('cerám')) {
-    return {
-      pattern: 'porcelanico',
-      label: recubrimiento?.nombre || impermeabilizacion?.nombre || 'Porcelánico Gran Formato',
-      baseColor: customColor || '#cbd5e1',
+    },
+    porcelanico: {
+      baseColor: '#cbd5e1',
       accentColor: '#94a3b8',
       groutColor: '#64748b',
       roughness: 0.28,
       metalness: 0.06,
       tileRepeatMeters: 1.2,
       waterTint: '#14b8a6',
-      remoteUrl,
-    };
-  }
-
-  if (key.includes('micro') || key.includes('cemento')) {
-    return {
-      pattern: 'microcemento',
-      label: recubrimiento?.nombre || impermeabilizacion?.nombre || 'Microcemento Mineral',
-      baseColor: customColor || '#d6cfc2',
+    },
+    microcemento: {
+      baseColor: '#d6cfc2',
       accentColor: '#bfb5a4',
       groutColor: '#a89f8d',
       roughness: 0.62,
       metalness: 0.02,
       tileRepeatMeters: 1.6,
       waterTint: '#2dd4bf',
-      remoteUrl,
-    };
-  }
-
-  if (key.includes('epox')) {
-    return {
-      pattern: 'epoxi',
-      label: recubrimiento?.nombre || impermeabilizacion?.nombre || 'Resina Epoxi',
-      baseColor: customColor || '#0284c7',
+    },
+    epoxi: {
+      baseColor: '#0284c7',
       accentColor: '#38bdf8',
       groutColor: '#0369a1',
       roughness: 0.18,
       metalness: 0.08,
       tileRepeatMeters: 2.0,
       waterTint: '#0ea5e9',
-      remoteUrl,
-    };
-  }
-
-  if (key.includes('pintura') || key.includes('cloro')) {
-    return {
-      pattern: 'pintura',
-      label: recubrimiento?.nombre || impermeabilizacion?.nombre || 'Pintura Clorocaucho',
-      baseColor: customColor || '#38bdf8',
+    },
+    pintura: {
+      baseColor: '#38bdf8',
       accentColor: '#7dd3fc',
       groutColor: '#0284c7',
       roughness: 0.56,
       metalness: 0.02,
       tileRepeatMeters: 2.0,
       waterTint: '#38bdf8',
-      remoteUrl,
-    };
-  }
+    },
+    gresite: {
+      baseColor: '#0369a1',
+      accentColor: '#0ea5e9',
+      groutColor: '#e0f2fe',
+      roughness: 0.22,
+      metalness: 0.08,
+      tileRepeatMeters: 0.45,
+      waterTint: '#00b4d8',
+    },
+  };
 
-  // Por defecto: Gresite clásico azul mediterráneo
+  const defaultLabels: Record<CoatingPattern, string> = {
+    liner: 'Liner PVC Armado',
+    porcelanico: 'Porcelánico Gran Formato',
+    microcemento: 'Microcemento Mineral',
+    epoxi: 'Resina Epoxi',
+    pintura: 'Pintura Clorocaucho',
+    gresite: 'Gresite Vítreo',
+  };
+
+  const def = defaultsByPattern[pattern];
+  const baseColor = customColor || def.baseColor;
+  const accentColor =
+    customSecondary ||
+    (customColor
+      ? adjustHexLightness(
+          customColor,
+          pattern === 'microcemento' || pattern === 'porcelanico' ? -0.07 : 0.09
+        )
+      : def.accentColor);
+  const groutColor =
+    customGrout || (customColor ? adjustHexLightness(customColor, -0.14) : def.groutColor);
+  const waterTint = customWaterTint || def.waterTint;
+
   return {
-    pattern: 'gresite',
-    label: recubrimiento?.nombre || impermeabilizacion?.nombre || 'Gresite Vítreo',
-    baseColor: customColor || '#0369a1',
-    accentColor: '#0ea5e9',
-    groutColor: '#e0f2fe',
-    roughness: 0.22,
-    metalness: 0.08,
-    tileRepeatMeters: 0.45,
-    waterTint: '#00b4d8',
+    pattern,
+    label: recubrimiento?.nombre || impermeabilizacion?.nombre || defaultLabels[pattern],
+    baseColor,
+    accentColor,
+    groutColor,
+    roughness: def.roughness,
+    metalness: def.metalness,
+    tileRepeatMeters: def.tileRepeatMeters,
+    waterTint,
     remoteUrl,
   };
 }
@@ -166,64 +269,114 @@ export function resolveCopingMaterialDescriptor(input?: {
   copingUrl?: string;
   materialName?: string;
   color?: string;
+  colorHex?: string;
+  colorSecundarioHex?: string;
+  colorJuntaHex?: string;
+  texturaTipo?: string;
 }): CopingMaterialDescriptor {
-  const { coronacion, copingUrl, materialName, color } = input || {};
-  const source = `${coronacion?.nombre || ''} ${coronacion?.tipo || ''} ${materialName || ''}`.toLowerCase();
-  const customColor = pickCustomColor(coronacion?.color || color);
+  const {
+    coronacion,
+    copingUrl,
+    materialName,
+    color,
+    colorHex,
+    colorSecundarioHex,
+    colorJuntaHex,
+    texturaTipo,
+  } = input || {};
+
+  const source = `${coronacion?.familia || ''} ${coronacion?.nombre || ''} ${coronacion?.tipo || ''} ${materialName || ''}`.toLowerCase();
+  const rawExplicit = (coronacion?.texturaTipo || texturaTipo || '').toLowerCase().trim();
+  const explicitPattern = (rawExplicit === 'piedra_natural' ? 'piedra' : rawExplicit) as CopingPattern;
+
+  const customColor = pickCustomColor(
+    coronacion?.colorHex || colorHex || coronacion?.color || color
+  );
+  const customSecondary = pickCustomColor(coronacion?.colorSecundarioHex || colorSecundarioHex);
+  const customGrout = pickCustomColor(coronacion?.colorJuntaHex || colorJuntaHex);
   const remoteUrl = copingUrl || coronacion?.imagenUrl || undefined;
 
-  if (source.includes('compos')) {
-    return {
-      pattern: 'composite',
-      label: coronacion?.nombre || 'Composite Exterior',
-      baseColor: customColor || '#785a40',
+  let pattern: CopingPattern = 'piedra';
+  if (VALID_COPING_PATTERNS.includes(explicitPattern)) {
+    pattern = explicitPattern;
+  } else if (source.includes('compos')) {
+    pattern = 'composite';
+  } else if (
+    source.includes('mader') ||
+    source.includes('teka') ||
+    source.includes('teca') ||
+    source.includes('ipe') ||
+    source.includes('ipé') ||
+    source.includes('pino') ||
+    source.includes('bamb') ||
+    source.includes('elondo')
+  ) {
+    pattern = 'madera';
+  } else if (source.includes('hormig') || source.includes('concret') || source.includes('cemento')) {
+    pattern = 'hormigon';
+  }
+
+  const defaultsByPattern: Record<
+    CopingPattern,
+    Omit<CopingMaterialDescriptor, 'pattern' | 'label' | 'remoteUrl'>
+  > = {
+    composite: {
+      baseColor: '#785a40',
       accentColor: '#5c422c',
       groutColor: '#3f2c1c',
       roughness: 0.55,
       metalness: 0.05,
       tileRepeatMeters: 0.85,
-      remoteUrl,
-    };
-  }
-
-  if (source.includes('mader') || source.includes('teka') || source.includes('teca') || source.includes('ipe')) {
-    return {
-      pattern: 'madera',
-      label: coronacion?.nombre || 'Madera Tecnológica / Teka',
-      baseColor: customColor || '#9a6b42',
+    },
+    madera: {
+      baseColor: '#9a6b42',
       accentColor: '#7c512d',
       groutColor: '#4e3118',
       roughness: 0.64,
       metalness: 0.03,
       tileRepeatMeters: 0.9,
-      remoteUrl,
-    };
-  }
-
-  if (source.includes('hormig') || source.includes('concret') || source.includes('cemento')) {
-    return {
-      pattern: 'hormigon',
-      label: coronacion?.nombre || 'Hormigón Arquitectónico',
-      baseColor: customColor || '#cbd5e1',
+    },
+    hormigon: {
+      baseColor: '#cbd5e1',
       accentColor: '#94a3b8',
       groutColor: '#64748b',
       roughness: 0.8,
       metalness: 0.02,
       tileRepeatMeters: 1.2,
-      remoteUrl,
-    };
-  }
+    },
+    piedra: {
+      baseColor: '#e7dec8',
+      accentColor: '#d2c4a5',
+      groutColor: '#b5a687',
+      roughness: 0.72,
+      metalness: 0.02,
+      tileRepeatMeters: 1.0,
+    },
+  };
 
-  // Por defecto: Piedra Natural / Travertino
+  const defaultLabels: Record<CopingPattern, string> = {
+    composite: 'Composite Exterior',
+    madera: 'Madera Tecnológica / Teka',
+    hormigon: 'Hormigón Arquitectónico',
+    piedra: 'Piedra Natural / Travertino',
+  };
+
+  const def = defaultsByPattern[pattern];
+  const baseColor = customColor || def.baseColor;
+  const accentColor =
+    customSecondary || (customColor ? adjustHexLightness(customColor, -0.09) : def.accentColor);
+  const groutColor =
+    customGrout || (customColor ? adjustHexLightness(customColor, -0.2) : def.groutColor);
+
   return {
-    pattern: 'piedra',
-    label: coronacion?.nombre || 'Piedra Natural / Travertino',
-    baseColor: customColor || '#e7dec8',
-    accentColor: '#d2c4a5',
-    groutColor: '#b5a687',
-    roughness: 0.72,
-    metalness: 0.02,
-    tileRepeatMeters: 1.0,
+    pattern,
+    label: coronacion?.nombre || defaultLabels[pattern],
+    baseColor,
+    accentColor,
+    groutColor,
+    roughness: def.roughness,
+    metalness: def.metalness,
+    tileRepeatMeters: def.tileRepeatMeters,
     remoteUrl,
   };
 }
@@ -267,6 +420,8 @@ export function createProceduralCoatingTexture(
   if (desc.pattern === 'gresite') {
     const cells = 16;
     const cellSize = size / cells;
+    const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.5);
+    const brightTone = adjustHexLightness(desc.baseColor, 0.06);
     ctx.fillStyle = desc.groutColor;
     ctx.fillRect(0, 0, size, size);
 
@@ -274,9 +429,9 @@ export function createProceduralCoatingTexture(
       for (let gy = 0; gy < cells; gy++) {
         const rnd = deterministicNoise(gx * 31 + gy * 17);
         if (rnd < 0.25) ctx.fillStyle = desc.accentColor;
-        else if (rnd < 0.72) ctx.fillStyle = desc.baseColor;
-        else if (rnd < 0.9) ctx.fillStyle = '#0284c7';
-        else ctx.fillStyle = '#38bdf8';
+        else if (rnd < 0.68) ctx.fillStyle = desc.baseColor;
+        else if (rnd < 0.88) ctx.fillStyle = midTone;
+        else ctx.fillStyle = brightTone;
 
         const pad = 2;
         ctx.fillRect(
@@ -300,16 +455,17 @@ export function createProceduralCoatingTexture(
     const rows = 4;
     const w = size / cols;
     const h = size / rows;
+    const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.45);
     ctx.fillStyle = desc.groutColor;
     ctx.fillRect(0, 0, size, size);
 
     for (let x = 0; x < cols; x++) {
       for (let y = 0; y < rows; y++) {
         const rnd = deterministicNoise(x * 19 + y * 43);
-        ctx.fillStyle = rnd > 0.5 ? desc.baseColor : desc.accentColor;
+        ctx.fillStyle = rnd > 0.62 ? desc.baseColor : rnd > 0.25 ? midTone : desc.accentColor;
         ctx.fillRect(x * w + 2, y * h + 2, w - 4, h - 4);
 
-        ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+        ctx.strokeStyle = rnd > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.06)';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(x * w + 8, y * h + rnd * (h - 16) + 8);
@@ -325,26 +481,32 @@ export function createProceduralCoatingTexture(
       }
     }
   } else if (desc.pattern === 'microcemento') {
+    const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.55);
+    const softHighlight = adjustHexLightness(desc.baseColor, 0.05);
     for (let i = 0; i < 240; i++) {
       const rx = deterministicNoise(i * 3) * size;
       const ry = deterministicNoise(i * 7 + 1) * size;
       const r = 12 + deterministicNoise(i * 11) * 38;
-      ctx.fillStyle =
-        i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(110,95,75,0.06)';
+      ctx.globalAlpha = 0.14;
+      ctx.fillStyle = i % 3 === 0 ? softHighlight : i % 2 === 0 ? desc.accentColor : midTone;
       ctx.beginPath();
       ctx.arc(rx, ry, r, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.globalAlpha = 1;
   } else if (desc.pattern === 'liner') {
-    // Micro-trama PVC con soldadura sutil
-    for (let i = 0; i < 400; i++) {
+    // Micro-trama PVC con soldadura sutil usando el tono secundario real
+    for (let i = 0; i < 360; i++) {
       const x = deterministicNoise(i * 13) * size;
       const y = deterministicNoise(i * 29) * size;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)';
-      ctx.fillRect(x, y, 6, 2);
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = i % 2 === 0 ? desc.accentColor : desc.groutColor;
+      ctx.fillRect(x, y, 7, 2);
     }
-    ctx.fillStyle = 'rgba(255,255,255,0.09)';
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = desc.accentColor;
     ctx.fillRect(0, size / 2 - 1, size, 2);
+    ctx.globalAlpha = 1;
   } else {
     // Epoxi / pintura: acabado continuo con leve brillo satinado
     const grad = ctx.createLinearGradient(0, 0, size, size);
@@ -376,17 +538,18 @@ export function createProceduralCopingTexture(
   if (desc.pattern === 'composite' || desc.pattern === 'madera') {
     const slats = 8;
     const slatH = size / slats;
+    const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.5);
     for (let i = 0; i < slats; i++) {
       const rnd = deterministicNoise(i * 23);
-      ctx.fillStyle = rnd > 0.45 ? desc.baseColor : desc.accentColor;
+      ctx.fillStyle = rnd > 0.6 ? desc.baseColor : rnd > 0.25 ? midTone : desc.accentColor;
       ctx.fillRect(0, i * slatH + 2, size, slatH - 4);
       // Ranura oscura entre lamas
       ctx.fillStyle = desc.groutColor;
       ctx.fillRect(0, (i + 1) * slatH - 2, size, 3);
 
       // Vetas longitudinales
-      ctx.strokeStyle =
-        desc.pattern === 'madera' ? 'rgba(60,30,10,0.18)' : 'rgba(255,255,255,0.08)';
+      ctx.globalAlpha = desc.pattern === 'madera' ? 0.24 : 0.14;
+      ctx.strokeStyle = desc.groutColor;
       ctx.lineWidth = 1.5;
       for (let v = 0; v < 5; v++) {
         const yOff = i * slatH + ((v + 1) * slatH) / 6;
@@ -395,6 +558,7 @@ export function createProceduralCopingTexture(
         ctx.lineTo(size, yOff + (deterministicNoise(i * 10 + v) - 0.5) * 6);
         ctx.stroke();
       }
+      ctx.globalAlpha = 1;
     }
   } else {
     // Piedra natural / Hormigón en losas
@@ -402,24 +566,37 @@ export function createProceduralCopingTexture(
     const rows = 4;
     const w = size / cols;
     const h = size / rows;
+    const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.5);
     ctx.fillStyle = desc.groutColor;
     ctx.fillRect(0, 0, size, size);
 
     for (let x = 0; x < cols; x++) {
       for (let y = 0; y < rows; y++) {
         const rnd = deterministicNoise(x * 37 + y * 53);
-        ctx.fillStyle = rnd > 0.5 ? desc.baseColor : desc.accentColor;
+        ctx.fillStyle = rnd > 0.6 ? desc.baseColor : rnd > 0.25 ? midTone : desc.accentColor;
         ctx.fillRect(x * w + 2, y * h + 2, w - 4, h - 4);
+
+        if (desc.pattern === 'piedra') {
+          ctx.globalAlpha = 0.2;
+          ctx.strokeStyle = desc.groutColor;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(x * w + 6, y * h + rnd * (h - 12) + 6);
+          ctx.lineTo(x * w + w - 6, y * h + (1 - rnd) * (h - 12) + 6);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
       }
     }
 
     for (let i = 0; i < 700; i++) {
       const rx = deterministicNoise(i * 17) * size;
       const ry = deterministicNoise(i * 41) * size;
-      ctx.fillStyle =
-        i % 3 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(80,70,55,0.10)';
+      ctx.globalAlpha = 0.16;
+      ctx.fillStyle = i % 3 === 0 ? adjustHexLightness(desc.baseColor, 0.14) : desc.groutColor;
       ctx.fillRect(rx, ry, 3, 2);
     }
+    ctx.globalAlpha = 1;
   }
 
   const tex = new THREE.CanvasTexture(canvas);
