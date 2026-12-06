@@ -1,0 +1,56 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    function isValidDocumentOrImage() {
+      return request.resource != null
+        && request.resource.size <= 15 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*')
+            || request.resource.contentType == 'application/pdf');
+    }
+
+    // Ruta usada por presupuestoMediaService.ts: presupuestos_media/{uid}/{presupuestoId}/{file}
+    match /presupuestos_media/{userId}/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId && isValidImageUpload();
+    }
+
+    // Rutas dedicadas para presupuestos y fotos de terrenos
+    match /presupuestos/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isValidImageUpload();
+    }
+
+    match /terrenos/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isValidImageUpload();
+    }
+
+    // Catálogo de productos e imágenes técnicas
+    match /productos/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isValidImageUpload();
+    }
+
+    // Manuales y recursos técnicos
+    match /recursos/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isValidDocumentOrImage();
+    }
+
+    // Bloqueo por defecto del resto del bucket
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

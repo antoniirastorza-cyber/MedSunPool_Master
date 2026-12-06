@@ -102,3 +102,41 @@ npx -y firebase-tools@latest projects:list
 3. **Rotar la clave Service Account antigua del repositorio original:**
    - En la carpeta antigua (`MEDSUUN`) existían archivos `medsunpool-firebase.json` y `serviceAccountkey.json` (e historial Git antiguo) para `firebase-adminsdk-fbsvc@medsunpool-app.iam.gserviceaccount.com`.
    - Se recomienda revocar esa clave privada desde Google Cloud Console / IAM y generar una nueva únicamente si vas a ejecutar scripts administrativos en local (manteniéndola siempre fuera del repositorio).
+
+---
+
+## 6. Guía paso a paso para activar Storage, Cloud Functions y publicar en internet
+
+### Paso 1: Activar y publicar las reglas de Firebase Storage (`storage.rules`)
+1. Entra en [Firebase Console](https://console.firebase.google.com/) → proyecto **`medsunpool-app`** → **Storage** y verifica que el bucket esté inicializado (si te pide crearlo, elige la misma región `europe-southwest1`).
+2. Publica únicamente las reglas de almacenamiento desde tu terminal:
+   ```powershell
+   npx -y firebase-tools@latest deploy --only storage --project medsunpool-app
+   ```
+3. Con ello quedarán activas las rutas autenticadas definidas en `storage.rules` (`/presupuestos_media/{userId}/...`, `/presupuestos/...`, `/terrenos/...`, `/productos/...`, `/recursos/...`) con límite de 10 MB por imagen.
+
+### Paso 2: Guardar `GEMINI_API_KEY` como secreto en servidor y desplegar Cloud Functions
+1. Asegúrate de tener tu clave real guardada como secreto de Firebase Functions (nunca en el código cliente ni en `dist/`):
+   ```powershell
+   npx -y firebase-tools@latest functions:secrets:set GEMINI_API_KEY --project medsunpool-app
+   ```
+2. Compila y despliega las Cloud Functions (incluyendo `createUser` y el proxy seguro `geminiAnalyzeTerrain`, `geminiIntegratePool`, `geminiGeneratePoolDesign`, `geminiChat`, `geminiFindLocations` y `geminiBusinessInsights`):
+   ```powershell
+   npm --prefix functions run build
+   npx -y firebase-tools@latest deploy --only functions --project medsunpool-app
+   ```
+   *(Nota: Cloud Functions v2 con secretos requiere el plan Blaze en Firebase).*
+
+### Paso 3: Compilar la PWA sin claves privadas y publicar en Firebase Hosting
+1. Genera la compilación limpia de producción (Vite fuerza automáticamente `USE_GEMINI_PROXY='true'`, omite `GEMINI_API_KEY` del bundle `dist/` y genera el Service Worker `dist/sw.js` + `manifest.webmanifest`):
+   ```powershell
+   npm run build
+   ```
+2. Opcionalmente prueba la PWA instalada en local antes de subir:
+   ```powershell
+   npm run preview
+   ```
+3. Publica el sitio web y las reglas de Firestore cuando decidas salir a producción:
+   ```powershell
+   npx -y firebase-tools@latest deploy --only hosting,firestore:rules --project medsunpool-app
+   ```

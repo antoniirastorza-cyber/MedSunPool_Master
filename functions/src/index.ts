@@ -1,6 +1,15 @@
 import * as admin from 'firebase-admin';
 import * as functions from 'firebase-functions';
 
+export {
+  geminiAnalyzeTerrain,
+  geminiBusinessInsights,
+  geminiChat,
+  geminiFindLocations,
+  geminiGeneratePoolDesign,
+  geminiIntegratePool,
+} from './geminiProxy';
+
 // Initialize Firebase Admin SDK (only once)
 if (!admin.apps.length) {
   admin.initializeApp();

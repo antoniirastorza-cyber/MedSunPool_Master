@@ -1,3 +1,4 @@
+import { RotateCcw, Save } from 'lucide-react';
 import React from 'react';
 import {
   PresupuestosProvider,
@@ -37,7 +38,16 @@ const STEP_LABELS: Record<number, string> = {
 };
 
 const PresupuestosFlow: React.FC = () => {
-  const { step, currentPresupuesto, desglose, activeSteps, currentStepIndex } = usePresupuestos();
+  const {
+    step,
+    currentPresupuesto,
+    desglose,
+    activeSteps,
+    currentStepIndex,
+    hasSavedDraft,
+    lastSavedAt,
+    clearDraft,
+  } = usePresupuestos();
 
   const totalSteps = activeSteps.length;
   const visibleStep = currentStepIndex + 1;
@@ -47,18 +57,57 @@ const PresupuestosFlow: React.FC = () => {
       ? 'Selección de Productos'
       : STEP_LABELS[step] || '';
 
+  const formattedSavedTime = lastSavedAt
+    ? new Date(lastSavedAt).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
+    : null;
+
+  const canClearDraft =
+    hasSavedDraft ||
+    step > 1 ||
+    currentPresupuesto.modo !== null ||
+    Boolean(currentPresupuesto.piscina);
+
+  const handleClearDraft = async () => {
+    if (
+      window.confirm(
+        '¿Deseas limpiar el borrador guardado e iniciar un presupuesto nuevo desde cero?'
+      )
+    ) {
+      await clearDraft();
+    }
+  };
+
   return (
     <div className="py-8 pb-24">
       <div className="mb-8">
         <div className="flex flex-wrap justify-between items-center text-sm text-gray-500 mb-2 gap-2">
-          <span>
-            Paso {visibleStep} de {totalSteps}
-          </span>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>
+              Paso {visibleStep} de {totalSteps}
+            </span>
+            {formattedSavedTime && (
+              <span className="inline-flex items-center gap-1 text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 rounded-full font-medium">
+                <Save size={11} />
+                Borrador guardado · {formattedSavedTime}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
             <span className="font-medium text-blue-600">{stepTitle}</span>
             <span className="bg-blue-50 text-blue-900 border border-blue-100 px-3 py-0.5 rounded-full font-bold text-xs">
               Total est.: {desglose.total.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
             </span>
+            {canClearDraft && (
+              <button
+                type="button"
+                onClick={handleClearDraft}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-gray-600 hover:text-red-600 bg-white border border-gray-200 hover:border-red-200 px-2.5 py-1 rounded-lg transition-colors"
+                title="Descartar borrador local y empezar uno nuevo"
+              >
+                <RotateCcw size={12} />
+                Nuevo / Limpiar borrador
+              </button>
+            )}
           </div>
         </div>
         <div className="h-2 bg-gray-200 rounded-full overflow-hidden">

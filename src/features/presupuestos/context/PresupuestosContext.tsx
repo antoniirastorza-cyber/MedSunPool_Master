@@ -23,6 +23,11 @@ import {
   PresupuestoDesglose,
   TipoTerrenoExcavacion,
 } from '../types/presupuestos';
+import {
+  clearPresupuestoDraft,
+  loadPresupuestoDraft,
+  savePresupuestoDraft,
+} from '../utils/draftStorage';
 import { stripUndefinedDeep } from '../utils/presupuestoAdapter';
 import { calcularDesglosePresupuesto } from '../utils/presupuestoCalculator';
 
@@ -38,6 +43,8 @@ interface PresupuestosContextType {
   step: number;
   activeSteps: readonly number[];
   currentStepIndex: number;
+  hasSavedDraft: boolean;
+  lastSavedAt: string | null;
 
   setStep: (step: number) => void;
   nextStep: () => void;
@@ -79,6 +86,7 @@ interface PresupuestosContextType {
 
   updatePresupuesto: (data: Partial<Presupuesto>) => void;
   resetPresupuesto: () => void;
+  clearDraft: () => Promise<void>;
 }
 
 const PresupuestosContext = createContext<PresupuestosContextType | undefined>(undefined);
@@ -118,25 +126,77 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
   const [step, setStep] = useState(1);
   const [config, setConfig] = useState<ConfiguracionGeneral | null>(null);
   const [preciosBase, setPreciosBase] = useState<PrecioBaseVaso[]>([]);
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const [hasSavedDraft, setHasSavedDraft] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    const loadPricingMasterData = async () => {
+    const loadInitial = async () => {
       try {
-        const [loadedConfig, loadedBases] = await Promise.all([getConfig(), getPreciosBase()]);
-        if (active) {
-          setConfig(loadedConfig);
-          setPreciosBase(loadedBases);
+        const [loadedConfig, loadedBases, savedDraft] = await Promise.all([
+          getConfig(),
+          getPreciosBase(),
+          loadPresupuestoDraft(auth.currentUser?.uid),
+        ]);
+        if (!active) return;
+        setConfig(loadedConfig);
+        setPreciosBase(loadedBases);
+
+        if (
+          savedDraft &&
+          (savedDraft.presupuesto.modo ||
+            savedDraft.presupuesto.piscina ||
+            (savedDraft.presupuesto.items?.length ?? 0) > 0 ||
+            savedDraft.step > 1)
+        ) {
+          setRawPresupuesto(prev => ({
+            ...prev,
+            ...savedDraft.presupuesto,
+          }));
+          if (savedDraft.analisisTerreno) {
+            setAnalisisTerrenoState(savedDraft.analisisTerreno);
+          }
+          setStep(savedDraft.step);
+          setHasSavedDraft(true);
+          setLastSavedAt(savedDraft.savedAt);
         }
       } catch (err) {
-        console.error('Error loading pricing config/bases in PresupuestosProvider:', err);
+        console.error('Error loading pricing config/draft in PresupuestosProvider:', err);
+      } finally {
+        if (active) setDraftHydrated(true);
       }
     };
-    loadPricingMasterData();
+    void loadInitial();
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!draftHydrated) return;
+    const hasMeaningfulWork =
+      rawPresupuesto.modo !== null ||
+      Boolean(rawPresupuesto.piscina) ||
+      (rawPresupuesto.items?.length ?? 0) > 0 ||
+      step > 1;
+    if (!hasMeaningfulWork) return;
+
+    const timer = window.setTimeout(() => {
+      void savePresupuestoDraft(auth.currentUser?.uid, {
+        step,
+        presupuesto: rawPresupuesto,
+        analisisTerreno,
+      }).then(res => {
+        if (res.saved) {
+          setHasSavedDraft(true);
+          setLastSavedAt(res.savedAt);
+        }
+      });
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [draftHydrated, rawPresupuesto, step, analisisTerreno]);
 
   const activeSteps: readonly number[] = useMemo(() => {
     return rawPresupuesto.modo === 'producto_suelto'
@@ -438,6 +498,14 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
     });
     setAnalisisTerrenoState(null);
     setStep(1);
+    setHasSavedDraft(false);
+    setLastSavedAt(null);
+    void clearPresupuestoDraft(auth.currentUser?.uid);
+  };
+
+  const clearDraft = async () => {
+    resetPresupuesto();
+    await clearPresupuestoDraft(auth.currentUser?.uid);
   };
 
   return (
@@ -451,6 +519,8 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
         step,
         activeSteps,
         currentStepIndex,
+        hasSavedDraft,
+        lastSavedAt,
         setStep,
         nextStep,
         prevStep,
@@ -482,6 +552,7 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
         submitForReview,
         updatePresupuesto,
         resetPresupuesto,
+        clearDraft,
       }}
     >
       {children}

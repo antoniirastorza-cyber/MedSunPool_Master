@@ -60,7 +60,6 @@ import AdminPlayas from './pages/admin/playas/AdminPlayas';
 // --- NEW PRESUPUESTOS MODULE IMPORTS ---
 import ConfiguradorPro from './features/presupuestos/components/configurador/ConfiguradorPro';
 import AdminAprobacion from './pages/admin/AdminAprobacion';
-import SceneTest from './pages/features/SceneTest'; // Architecture MVP Test
 import PresupuestosPage from './pages/presupuestos';
 
 const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -538,17 +537,6 @@ const App: React.FC = () => {
               <ProtectedRoute>
                 <Layout>
                   <AdminAprobacion />
-                </Layout>
-              </ProtectedRoute>
-            }
-          />
-
-          <Route
-            path="/test-scene"
-            element={
-              <ProtectedRoute>
-                <Layout>
-                  <SceneTest />
                 </Layout>
               </ProtectedRoute>
             }

@@ -1,15 +1,41 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import app from './firebase';
+import { resolveGeminiTransportMode } from './geminiTransport';
 
-// Ensure API Key is available (injected via Vite define from .env.local GEMINI_API_KEY)
+// En desarrollo local se usa GEMINI_API_KEY de .env.local salvo que VITE_USE_GEMINI_PROXY=true.
+// En compilación de producción (npm run build), Vite fuerza USE_GEMINI_PROXY='true' y no incrusta clave privada.
 const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+const transportMode = resolveGeminiTransportMode({
+  useProxyFlag: process.env.USE_GEMINI_PROXY,
+  isProduction: process.env.NODE_ENV === 'production',
+  hasDirectApiKey: Boolean(apiKey && apiKey.trim().length > 0),
+});
 
-if (!apiKey) {
-  console.warn('Gemini API Key is missing. AI features will not function correctly.');
+if (transportMode === 'direct' && !apiKey) {
+  console.warn('Gemini API Key is missing. AI features will use Cloud Functions proxy or fail.');
 }
 
-export const genAI = new GoogleGenAI({ apiKey });
+const getDirectGenAI = (): GoogleGenAI => {
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY no configurada en entorno local.');
+  }
+  return new GoogleGenAI({ apiKey });
+};
 
-export const isGeminiConfigured = (): boolean => Boolean(apiKey && apiKey.trim().length > 0);
+export const genAI = apiKey ? new GoogleGenAI({ apiKey }) : null;
+
+export const getActiveGeminiTransport = () => transportMode;
+
+export const isGeminiConfigured = (): boolean =>
+  transportMode === 'proxy' || Boolean(apiKey && apiKey.trim().length > 0);
+
+const callProxyFunction = async <TReq, TRes>(name: string, payload: TReq): Promise<TRes> => {
+  const fns = getFunctions(app);
+  const fn = httpsCallable<TReq, TRes>(fns, name);
+  const result = await fn(payload);
+  return result.data;
+};
 
 const parseDataUrlParts = (
   input: string,
@@ -104,10 +130,19 @@ export const sendChatMessage = async (
   systemInstructionOverride?: string
 ): Promise<string> => {
   try {
+    if (transportMode === 'proxy') {
+      const res = await callProxyFunction<any, { text: string }>('geminiChat', {
+        message,
+        history,
+        systemInstruction: systemInstructionOverride,
+      });
+      return res.text || 'No response generated.';
+    }
+
     const defaultInstruction =
       'You are a helpful assistant for MedSunPool, a swimming pool company. You help with design ideas, technical questions, and sales support.';
 
-    const chat = genAI.chats.create({
+    const chat = getDirectGenAI().chats.create({
       model: 'gemini-flash-latest',
       history: history,
       config: {
@@ -131,6 +166,15 @@ export const generatePoolDesign = async (
   aspectRatio: string = '16:9',
   size: string = '1K'
 ): Promise<string[]> => {
+  if (transportMode === 'proxy') {
+    const res = await callProxyFunction<any, { images: string[] }>('geminiGeneratePoolDesign', {
+      prompt,
+      aspectRatio,
+      size,
+    });
+    return res.images || [];
+  }
+
   if (!isGeminiConfigured()) {
     throw new Error('Falta configurar GEMINI_API_KEY en el entorno local.');
   }
@@ -139,7 +183,7 @@ export const generatePoolDesign = async (
   let quotaFailures = 0;
   for (const modelName of IMAGE_GEN_MODELS) {
     try {
-      const response = await genAI.models.generateContent({
+      const response = await getDirectGenAI().models.generateContent({
         model: modelName,
         contents: {
           parts: [{ text: `A photorealistic swimming pool design: ${prompt}` }],
@@ -213,6 +257,13 @@ export interface IntegratePoolWithGeminiOutput {
 export const integratePoolWithGemini = async (
   input: IntegratePoolWithGeminiInput
 ): Promise<IntegratePoolWithGeminiOutput> => {
+  if (transportMode === 'proxy') {
+    return callProxyFunction<IntegratePoolWithGeminiInput, IntegratePoolWithGeminiOutput>(
+      'geminiIntegratePool',
+      input
+    );
+  }
+
   if (!isGeminiConfigured()) {
     throw new Error('GEMINI_API_KEY no está configurada en .env.local.');
   }
@@ -246,7 +297,7 @@ export const integratePoolWithGemini = async (
 
   for (const modelName of models) {
     try {
-      const response = await genAI.models.generateContent({
+      const response = await getDirectGenAI().models.generateContent({
         model: modelName,
         contents: { parts },
         config: {
@@ -295,8 +346,12 @@ export const generateMarketingVideo = async (
   prompt: string,
   aspectRatio: string = '16:9'
 ): Promise<string | null> => {
+  if (transportMode === 'proxy') {
+    throw new Error('La generación de vídeo Veo requiere clave de sesión local o función dedicada.');
+  }
   try {
-    let operation = await genAI.models.generateVideos({
+    const directAi = getDirectGenAI();
+    let operation = await directAi.models.generateVideos({
       model: 'veo-3.1-fast-generate-preview',
       prompt: `Cinematic marketing video for a swimming pool: ${prompt}`,
       config: {
@@ -308,7 +363,7 @@ export const generateMarketingVideo = async (
 
     while (!operation.done) {
       await new Promise(resolve => setTimeout(resolve, 5000));
-      operation = await genAI.operations.getVideosOperation({ operation: operation });
+      operation = await directAi.operations.getVideosOperation({ operation: operation });
     }
 
     const videoUri = operation.response?.generatedVideos?.[0]?.video?.uri;
@@ -329,10 +384,14 @@ export const animatePoolImage = async (
   imageBase64: string,
   prompt: string
 ): Promise<string | null> => {
+  if (transportMode === 'proxy') {
+    throw new Error('La animación de vídeo Veo requiere clave local activa o función dedicada.');
+  }
   try {
     const base64Data = imageBase64.split(',')[1] || imageBase64;
+    const directAi = getDirectGenAI();
 
-    let operation = await genAI.models.generateVideos({
+    let operation = await directAi.models.generateVideos({
       model: 'veo-3.1-fast-generate-preview',
       prompt: prompt,
       image: {
@@ -348,7 +407,7 @@ export const animatePoolImage = async (
 
     while (!operation.done) {
       await new Promise(resolve => setTimeout(resolve, 5000));
-      operation = await genAI.operations.getVideosOperation({ operation: operation });
+      operation = await directAi.operations.getVideosOperation({ operation: operation });
     }
 
     const videoUri = operation.response?.generatedVideos?.[0]?.video?.uri;
@@ -370,7 +429,11 @@ export const findPoolLocations = async (
   location: { lat: number; lng: number }
 ): Promise<any> => {
   try {
-    const response = await genAI.models.generateContent({
+    if (transportMode === 'proxy') {
+      return callProxyFunction<any, any>('geminiFindLocations', { query, location });
+    }
+
+    const response = await getDirectGenAI().models.generateContent({
       model: 'gemini-flash-latest',
       contents: query,
       config: {
@@ -403,6 +466,10 @@ export const analyzeTerrainMedia = async (
   base64Images: string[],
   locationText: string
 ): Promise<any> => {
+  if (transportMode === 'proxy') {
+    return callProxyFunction<any, any>('geminiAnalyzeTerrain', { base64Images, locationText });
+  }
+
   if (!isGeminiConfigured()) {
     throw new Error('GEMINI_API_KEY no está configurada en .env.local.');
   }
@@ -442,7 +509,7 @@ export const analyzeTerrainMedia = async (
   let lastError: unknown;
   for (const modelName of TERRAIN_ANALYSIS_MODELS) {
     try {
-      const response = await genAI.models.generateContent({
+      const response = await getDirectGenAI().models.generateContent({
         model: modelName,
         contents: { parts },
         config: {
@@ -470,6 +537,10 @@ export const analyzeTerrainMedia = async (
  */
 export const generateBusinessInsights = async (quotes: any[], products: any[]): Promise<any> => {
   try {
+    if (transportMode === 'proxy') {
+      return callProxyFunction<any, any>('geminiBusinessInsights', { quotes, products });
+    }
+
     // 1. Sanitize and summarize data to fit context window efficiently
     // We strip PII and keep only relevant metrics.
     const quoteSummary = quotes.map(q => ({
@@ -515,7 +586,7 @@ export const generateBusinessInsights = async (quotes: any[], products: any[]): 
       }
     `;
 
-    const response = await genAI.models.generateContent({
+    const response = await getDirectGenAI().models.generateContent({
       model: 'gemini-flash-latest', // Supports thinking
       contents: prompt,
       config: {
