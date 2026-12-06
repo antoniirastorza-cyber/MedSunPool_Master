@@ -78,7 +78,7 @@ const PresupuestosFlow: React.FC = () => {
   };
 
   return (
-    <div className="py-8 pb-24">
+    <div className="py-2 pb-12">
       <div className="mb-8">
         <div className="flex flex-wrap justify-between items-center text-sm text-gray-500 mb-2 gap-2">
           <div className="flex flex-wrap items-center gap-3">
@@ -153,9 +153,9 @@ const PresupuestosFlow: React.FC = () => {
 const PresupuestosPage: React.FC = () => {
   return (
     <PresupuestosProvider>
-      <div className="container mx-auto px-4 min-h-screen bg-gray-50">
-        <h1 className="text-3xl font-bold text-gray-900 pt-8 mb-2">Calculadora de Presupuestos</h1>
-        <p className="text-gray-500 mb-8">Diseña tu piscina ideal paso a paso.</p>
+      <div className="w-full">
+        <h1 className="text-3xl font-bold text-gray-900 mb-1">Calculadora de Presupuestos</h1>
+        <p className="text-gray-500 mb-6">Diseña tu piscina ideal paso a paso.</p>
 
         <PresupuestosFlow />
       </div>

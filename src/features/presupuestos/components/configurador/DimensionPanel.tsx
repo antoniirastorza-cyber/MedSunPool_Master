@@ -69,25 +69,45 @@ const DimensionPanel: React.FC<DimensionPanelProps> = ({ shape, dims, onChange }
     // Ocultar radio_esquinas si la esquina es viva
     if (field === 'radio_esquinas' && dims.tipo_esquina === 'viva') return null;
 
+    const stepVal = field.includes('radio') || field.includes('curvatura') ? 0.05 : 0.1;
+    const currentVal = Number.isFinite(dims[field]) ? Number(dims[field]) : meta.min;
+
     return (
       <div key={field} className="group">
-        <div className="flex justify-between items-end mb-2">
+        <div className="flex justify-between items-center mb-2 gap-2">
           <label className="text-xs font-bold text-navy flex items-center gap-2">
             <span className="opacity-60">{meta.icon}</span>
             {meta.label}
           </label>
-          <div className="text-navy font-black text-sm">
-            {dims[field] || meta.min}
-            <span className="text-[10px] ml-1 opacity-50">{meta.unit}</span>
+          <div className="flex items-center gap-1">
+            <input
+              type="number"
+              min={meta.min}
+              max={meta.max}
+              step={stepVal}
+              value={currentVal}
+              onChange={e => {
+                const v = parseFloat(e.target.value);
+                if (Number.isFinite(v)) {
+                  onChange(field, Math.min(meta.max, Math.max(meta.min, v)));
+                }
+              }}
+              aria-label={meta.label}
+              className="w-16 px-2 py-0.5 border border-slate-200 rounded-md text-right font-mono font-bold text-xs text-navy bg-white focus:outline-none focus:ring-1 focus:ring-cyan"
+            />
+            <span className="text-[10px] text-slate-400 font-semibold">{meta.unit}</span>
           </div>
         </div>
         <input
           type="range"
           min={meta.min}
           max={meta.max}
-          step={field.includes('radio') || field.includes('curvatura') ? 0.05 : 0.1}
-          value={dims[field] || meta.min}
-          onChange={(e) => onChange(field, parseFloat(e.target.value))}
+          step={stepVal}
+          value={currentVal}
+          onChange={e => {
+            const v = parseFloat(e.target.value);
+            if (Number.isFinite(v)) onChange(field, v);
+          }}
           className="w-full h-1.5 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-cyan group-hover:bg-slate-200 transition-colors"
         />
         <p className="mt-1 text-[9px] text-slate-400 leading-tight">{meta.description}</p>
@@ -110,16 +130,40 @@ const DimensionPanel: React.FC<DimensionPanelProps> = ({ shape, dims, onChange }
           <DepthProfileViewer min={dims.profundidad_minima || 1.2} max={dims.profundidad_maxima || 1.6} />
           {depthFields.map(field => {
             const meta = FIELD_METADATA[field];
+            const val = Number.isFinite(dims[field]) ? Number(dims[field]) : meta.min;
             return (
               <div key={field}>
-                <div className="flex justify-between items-end mb-1">
+                <div className="flex justify-between items-center mb-1 gap-2">
                   <label className="text-[10px] font-bold text-navy uppercase">{meta.label}</label>
-                  <div className="text-cyan font-black text-sm">{dims[field] || meta.min}m</div>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={meta.min}
+                      max={meta.max}
+                      step={0.05}
+                      value={val}
+                      onChange={e => {
+                        const v = parseFloat(e.target.value);
+                        if (Number.isFinite(v)) {
+                          onChange(field, Math.min(meta.max, Math.max(meta.min, v)));
+                        }
+                      }}
+                      aria-label={meta.label}
+                      className="w-16 px-1.5 py-0.5 border border-slate-200 rounded text-right font-mono font-bold text-xs text-cyan-700 bg-white focus:outline-none focus:ring-1 focus:ring-cyan"
+                    />
+                    <span className="text-[10px] text-slate-400 font-semibold">m</span>
+                  </div>
                 </div>
                 <input
-                  type="range" min={meta.min} max={meta.max} step={0.05}
-                  value={dims[field] || meta.min}
-                  onChange={(e) => onChange(field, parseFloat(e.target.value))}
+                  type="range"
+                  min={meta.min}
+                  max={meta.max}
+                  step={0.05}
+                  value={val}
+                  onChange={e => {
+                    const v = parseFloat(e.target.value);
+                    if (Number.isFinite(v)) onChange(field, v);
+                  }}
                   className="w-full h-2 bg-white rounded-lg appearance-none cursor-pointer accent-navy border border-slate-200"
                 />
               </div>

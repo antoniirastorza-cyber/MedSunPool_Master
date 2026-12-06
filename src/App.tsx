@@ -69,7 +69,9 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     <div className="min-h-screen bg-bgLight">
       <Header toggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
       <Sidebar isOpen={sidebarOpen} closeSidebar={() => setSidebarOpen(false)} />
-      <main className="pt-20 lg:pl-64 p-6 transition-all duration-300">{children}</main>
+      <main className="pt-24 pb-24 px-5 sm:px-7 lg:ml-64 lg:px-8 transition-all duration-300 min-h-screen">
+        <div className="max-w-[1600px] mx-auto w-full">{children}</div>
+      </main>
       <FloatingChat />
     </div>
   );
@@ -342,12 +344,9 @@ const App: React.FC = () => {
             element={
               <ProtectedRoute>
                 <Layout>
-                  {/* Wrapper simple para el configurador aislado */}
-                  <div className="max-w-7xl mx-auto">
-                    <h1 className="text-2xl font-bold text-navy mb-6">
-                      Configurador Pro 3D (Beta)
-                    </h1>
-                    <div className="bg-white p-6 rounded-xl shadow-lg">
+                  <div className="w-full space-y-4">
+                    <h1 className="text-2xl font-bold text-navy">Configurador Pro 3D (Beta)</h1>
+                    <div className="bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden">
                       <ConfiguradorPro
                         initialData={{}}
                         onSave={(data) => console.log('Saved from standalone:', data)}

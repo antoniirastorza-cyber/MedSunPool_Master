@@ -742,3 +742,56 @@ export function buildPool3DGeometries(
     waterVolumeGeo,
   };
 }
+
+export interface AutoFitCameraParams {
+  width: number;
+  height: number;
+  maxDepth: number;
+  fovDeg?: number;
+  aspect?: number;
+  copingMargin?: number;
+  paddingFactor?: number;
+}
+
+export interface AutoFitCameraMetrics {
+  radius: number;
+  fitDistance: number;
+  minDistance: number;
+  maxDistance: number;
+}
+
+/**
+ * Calcula la distancia óptima de cámara y límites de OrbitControls para encuadrar
+ * la piscina completa (pequeña o grande) con margen visual cómodo según aspect y FOV.
+ */
+export function computeAutoFitCameraMetrics({
+  width,
+  height,
+  maxDepth,
+  fovDeg = 42,
+  aspect = 1.4,
+  copingMargin = 0.55,
+  paddingFactor = 1.28,
+}: AutoFitCameraParams): AutoFitCameraMetrics {
+  const safeW = Math.max(1.5, Number.isFinite(width) ? width : 8);
+  const safeH = Math.max(1.5, Number.isFinite(height) ? height : 4);
+  const safeD = Math.max(0.5, Number.isFinite(maxDepth) ? maxDepth : 1.5);
+  const safeAspect = Math.max(0.65, Number.isFinite(aspect) ? aspect : 1.4);
+
+  const halfX = safeW / 2 + copingMargin;
+  const halfZ = safeH / 2 + copingMargin;
+  const halfY = safeD / 2 + 0.35;
+  const radius = Math.sqrt(halfX * halfX + halfZ * halfZ + halfY * halfY);
+
+  const halfV = Math.tan(((fovDeg * Math.PI) / 180) / 2);
+  const halfH = halfV * safeAspect;
+  const limitingTan = Math.max(0.15, Math.min(halfV, halfH));
+  const fitDistance = Math.max(7, (radius * paddingFactor) / limitingTan);
+
+  return {
+    radius: Number(radius.toFixed(2)),
+    fitDistance: Number(fitDistance.toFixed(2)),
+    minDistance: Number(Math.max(2.5, radius * 0.55).toFixed(2)),
+    maxDistance: Number(Math.max(30, fitDistance * 2.5).toFixed(2)),
+  };
+}

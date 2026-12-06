@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   buildPool3DGeometries,
+  computeAutoFitCameraMetrics,
   getFloorDepthAtX,
   normalizePoolShapeName,
   sanitizePoolDims3D,
@@ -226,5 +227,18 @@ describe('Hito 3: Descriptores de materiales PBR y texturas', () => {
     expect(composite.pattern).toBe('composite');
     expect(madera.pattern).toBe('madera');
     expect(hormigon.pattern).toBe('hormigon');
+  });
+
+  test('auto-encuadre 3D adapta distancia y límites proporcionalmente para piscinas pequeñas y grandes (8×8 m)', () => {
+    const small = computeAutoFitCameraMetrics({ width: 4, height: 3, maxDepth: 1.4, aspect: 1.35 });
+    const square8x8 = computeAutoFitCameraMetrics({ width: 8, height: 8, maxDepth: 1.6, aspect: 1.35 });
+    const large12x6 = computeAutoFitCameraMetrics({ width: 12, height: 6, maxDepth: 2.0, aspect: 1.35 });
+    const narrowCanvas = computeAutoFitCameraMetrics({ width: 8, height: 8, maxDepth: 1.6, aspect: 0.85 });
+
+    expect(square8x8.fitDistance).toBeGreaterThan(small.fitDistance * 1.6);
+    expect(large12x6.fitDistance).toBeGreaterThan(square8x8.fitDistance);
+    expect(narrowCanvas.fitDistance).toBeGreaterThan(square8x8.fitDistance);
+    expect(square8x8.minDistance).toBeLessThan(square8x8.fitDistance);
+    expect(square8x8.maxDistance).toBeGreaterThan(square8x8.fitDistance);
   });
 });

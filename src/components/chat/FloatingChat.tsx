@@ -154,9 +154,9 @@ const FloatingChat: React.FC = () => {
     return (
       <button
         onClick={() => setIsOpen(true)}
-        className="fixed bottom-6 right-6 bg-navy text-white p-4 rounded-full shadow-lg hover:bg-[#152e4d] transition-transform hover:scale-110 z-50 flex items-center gap-2"
+        className="fixed bottom-4 right-4 bg-navy text-white px-4 py-3 rounded-full shadow-lg hover:bg-[#152e4d] transition-transform hover:scale-105 z-50 flex items-center gap-2 text-sm"
       >
-        <MessageCircle size={24} />
+        <MessageCircle size={20} />
         <span className="font-bold hidden md:inline">Ayuda IA</span>
       </button>
     );
@@ -164,7 +164,7 @@ const FloatingChat: React.FC = () => {
 
   return (
     <div
-      className={`fixed bottom-6 right-6 bg-white rounded-2xl shadow-2xl z-50 overflow-hidden border border-gray-200 flex flex-col transition-all duration-300 ${minimized ? 'w-72 h-14' : 'w-[90vw] md:w-96 h-[600px] max-h-[80vh]'}`}
+      className={`fixed bottom-4 right-4 bg-white rounded-2xl shadow-2xl z-50 overflow-hidden border border-gray-200 flex flex-col transition-all duration-300 ${minimized ? 'w-72 h-14' : 'w-[90vw] md:w-96 h-[600px] max-h-[80vh]'}`}
     >
       {/* Header */}
       <div
