@@ -92,6 +92,7 @@ interface CameraControllerProps {
   boundsWidth: number;
   boundsHeight: number;
   maxDepth: number;
+  showHydraulics: boolean;
   cameraActionsRef: React.MutableRefObject<CameraActionsBridge | null>;
 }
 
@@ -102,6 +103,7 @@ const CameraController: React.FC<CameraControllerProps> = ({
   boundsWidth,
   boundsHeight,
   maxDepth,
+  showHydraulics,
   cameraActionsRef,
 }) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
@@ -175,7 +177,9 @@ const CameraController: React.FC<CameraControllerProps> = ({
       minDistance={metrics.minDistance}
       maxDistance={metrics.maxDistance}
       minPolarAngle={0.02}
-      maxPolarAngle={preset === 'perfil' ? Math.PI / 2 + 0.22 : Math.PI / 2 - 0.03}
+      maxPolarAngle={
+        preset === 'perfil' || showHydraulics ? Math.PI / 2 + 0.35 : Math.PI / 2 - 0.03
+      }
     />
   );
 };
@@ -445,6 +449,7 @@ const PoolScene: React.FC<PoolSceneProps> = ({
         boundsWidth={geometries.contourData.bounds.width}
         boundsHeight={geometries.contourData.bounds.height}
         maxDepth={geometries.dims.profMax}
+        showHydraulics={showHydraulics}
         cameraActionsRef={cameraActionsRef}
       />
     </>

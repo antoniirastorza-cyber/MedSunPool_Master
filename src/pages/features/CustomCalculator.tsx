@@ -76,6 +76,9 @@ import {
   UnifiedCatalogItem,
 } from '../../types';
 
+const formatEur = (val: number) =>
+  val.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 const CustomCalculator: React.FC = () => {
   const navigate = useNavigate();
   const { currentUser } = useAuth();
@@ -495,7 +498,7 @@ const CustomCalculator: React.FC = () => {
             />
           ))}
         </div>
-        <div className="font-mono font-bold text-navy">{costs.total.toLocaleString()} €</div>
+        <div className="font-mono font-bold text-navy">{formatEur(costs.total)} €</div>
       </div>
 
       {/* MAIN CONTENT: 3 PANE LAYOUT */}
@@ -1036,7 +1039,7 @@ const CustomCalculator: React.FC = () => {
           <div className="mt-auto pt-4 border-t">
             <div className="text-xs text-gray-500 text-right">Total Estimado</div>
             <div className="text-2xl font-bold text-navy text-right">
-              {costs.total.toLocaleString('es-ES')} €
+              {formatEur(costs.total)} €
             </div>
           </div>
         </div>

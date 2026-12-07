@@ -344,4 +344,130 @@ describe('Cálculo hidráulico técnico y esquema 2D/3D hacia caseta', () => {
     expect(excluida.hidraulicaCalculo).toBeDefined();
     expect(excluida.lineasDetalle.some(l => l.tipo === 'HIDRAULICA')).toBe(false);
   });
+
+  test('trazado perimetral exterior nunca cruza el vaso y agrupa 4 líneas ordenadas en los 4 lados', () => {
+    const lados: LadoCaseta[] = [
+      'extremo_profundo',
+      'extremo_somero',
+      'lateral_izquierdo',
+      'lateral_derecho',
+    ];
+
+    const isOutsideBounds = (pt: { x: number; y: number }, b: { minX: number; maxX: number; minY: number; maxY: number }) =>
+      pt.x <= b.minX - 0.35 ||
+      pt.x >= b.maxX + 0.35 ||
+      pt.y <= b.minY - 0.35 ||
+      pt.y >= b.maxY + 0.35;
+
+    const segmentEntersInterior = (
+      a: { x: number; y: number },
+      b: { x: number; y: number },
+      bounds: { minX: number; maxX: number; minY: number; maxY: number }
+    ) => {
+      for (let step = 0; step <= 20; step++) {
+        const t = step / 20;
+        const px = a.x + (b.x - a.x) * t;
+        const py = a.y + (b.y - a.y) * t;
+        if (
+          px > bounds.minX + 1e-4 &&
+          px < bounds.maxX - 1e-4 &&
+          py > bounds.minY + 1e-4 &&
+          py < bounds.maxY - 1e-4
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const assertPolylineExterior = (
+      pts: Array<{ x: number; y: number }>,
+      bounds: { minX: number; maxX: number; minY: number; maxY: number },
+      totalBounds: { minX: number; maxX: number; minY: number; maxY: number }
+    ) => {
+      for (const p of pts) {
+        expect(isOutsideBounds(p, bounds)).toBe(true);
+        expect(p.x).toBeGreaterThanOrEqual(totalBounds.minX - 1e-5);
+        expect(p.x).toBeLessThanOrEqual(totalBounds.maxX + 1e-5);
+        expect(p.y).toBeGreaterThanOrEqual(totalBounds.minY - 1e-5);
+        expect(p.y).toBeLessThanOrEqual(totalBounds.maxY + 1e-5);
+      }
+      for (let i = 1; i < pts.length; i++) {
+        expect(segmentEntersInterior(pts[i - 1], pts[i], bounds)).toBe(false);
+      }
+    };
+
+    for (const shape of allShapes) {
+      const contour = createCenteredPoolContour(shape, sampleDims);
+      const { bounds } = contour;
+
+      for (const ladoCaseta of lados) {
+        const calc = calcularInstalacionHidraulica({
+          largo: bounds.width,
+          ancho: bounds.height,
+          volumenM3: 70, // fuerza 2 sumideros para validar ramales bajo solera
+          config: { distanciaCasetaM: 10, ladoCaseta, incluirHidraulicaEnPresupuesto: true },
+        });
+        const layout = computeHydraulicLayout2D(bounds, calc);
+        const { routes, totalBounds } = layout;
+
+        // 1. Skimmers, Impulsores y Limpiafondos nunca atraviesan el vaso
+        assertPolylineExterior(routes.skimmers.header, bounds, totalBounds);
+        assertPolylineExterior(routes.skimmers.trunk, bounds, totalBounds);
+        assertPolylineExterior(routes.skimmers.casetaRun, bounds, totalBounds);
+        assertPolylineExterior(routes.impulsores.header, bounds, totalBounds);
+        assertPolylineExterior(routes.impulsores.trunk, bounds, totalBounds);
+        assertPolylineExterior(routes.impulsores.casetaRun, bounds, totalBounds);
+        assertPolylineExterior(routes.limpiafondos.trunk, bounds, totalBounds);
+        assertPolylineExterior(routes.limpiafondos.casetaRun, bounds, totalBounds);
+
+        // Los stubs salen del muro hacia fuera sin entrar al interior del vaso
+        for (const [wallPt, lanePt] of [
+          ...routes.skimmers.stubs,
+          ...routes.impulsores.stubs,
+          ...routes.limpiafondos.stubs,
+        ]) {
+          expect(segmentEntersInterior(wallPt, lanePt, bounds)).toBe(false);
+          expect(isOutsideBounds(lanePt, bounds)).toBe(true);
+        }
+
+        // 2. Sumidero sale bajo solera hasta muro y sube en riserPoint exterior
+        const mainEnd = routes.sumidero.underSlabMain[routes.sumidero.underSlabMain.length - 1];
+        expect(
+          Math.abs(mainEnd.x - bounds.minX) < 1e-5 ||
+            Math.abs(mainEnd.x - bounds.maxX) < 1e-5 ||
+            Math.abs(mainEnd.y - bounds.minY) < 1e-5 ||
+            Math.abs(mainEnd.y - bounds.maxY) < 1e-5
+        ).toBe(true);
+        expect(isOutsideBounds(routes.sumidero.riserPoint, bounds)).toBe(true);
+        assertPolylineExterior(routes.sumidero.casetaRun, bounds, totalBounds);
+
+        // 3. Exactamente 4 líneas paralelas distintas y ordenadas entran en la caseta
+        const manifoldSlots = [
+          routes.skimmers.manifoldSlot,
+          routes.impulsores.manifoldSlot,
+          routes.limpiafondos.manifoldSlot,
+          routes.sumidero.manifoldSlot,
+        ];
+        const casetaEnds = [
+          routes.skimmers.casetaRun[1],
+          routes.impulsores.casetaRun[1],
+          routes.limpiafondos.casetaRun[1],
+          routes.sumidero.casetaRun[1],
+        ];
+        const isHoriz = ladoCaseta === 'extremo_profundo' || ladoCaseta === 'extremo_somero';
+        const coords = casetaEnds.map(p => (isHoriz ? p.y : p.x)).sort((a, b) => a - b);
+        expect(new Set(manifoldSlots.map(p => `${p.x.toFixed(2)},${p.y.toFixed(2)}`)).size).toBe(4);
+        expect(coords[1] - coords[0]).toBeCloseTo(0.14, 2);
+        expect(coords[2] - coords[1]).toBeCloseTo(0.14, 2);
+        expect(coords[3] - coords[2]).toBeCloseTo(0.14, 2);
+
+        // 4. totalBounds engloba casetaSalida
+        expect(layout.casetaSalida.x).toBeGreaterThanOrEqual(totalBounds.minX);
+        expect(layout.casetaSalida.x).toBeLessThanOrEqual(totalBounds.maxX);
+        expect(layout.casetaSalida.y).toBeGreaterThanOrEqual(totalBounds.minY);
+        expect(layout.casetaSalida.y).toBeLessThanOrEqual(totalBounds.maxY);
+      }
+    }
+  });
 });

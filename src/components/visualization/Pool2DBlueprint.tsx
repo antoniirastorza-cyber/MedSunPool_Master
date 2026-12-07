@@ -1,6 +1,9 @@
 import React, { useMemo } from 'react';
 import { PoolDimensions, PoolShapeType } from '../../features/presupuestos/components/scene/types';
-import { computeHydraulicLayout2D } from '../../features/presupuestos/services/hidraulicaCalculator';
+import {
+  HydraulicPoint2D,
+  computeHydraulicLayout2D,
+} from '../../features/presupuestos/services/hidraulicaCalculator';
 import { HidraulicaCalculo } from '../../features/presupuestos/types/presupuestos';
 import { buildCenteredPoolSvgPath } from '../../features/presupuestos/utils/pool3DGeometry';
 
@@ -9,6 +12,9 @@ interface Props {
   dims: PoolDimensions;
   hidraulica?: HidraulicaCalculo | null;
 }
+
+const ptsToSvg = (pts: HydraulicPoint2D[]): string =>
+  pts.map(p => `${p.x.toFixed(3)},${p.y.toFixed(3)}`).join(' ');
 
 const Pool2DBlueprint: React.FC<Props> = ({ shape, dims, hidraulica }) => {
   const { svgPath, contour } = useMemo(
@@ -23,14 +29,60 @@ const Pool2DBlueprint: React.FC<Props> = ({ shape, dims, hidraulica }) => {
 
   const L = contour.bounds.width;
   const W = contour.bounds.height;
-  const pad = Math.max(L, W, 1) * (layout ? 0.34 : 0.22);
-  const viewBoxW = L + pad * 2;
-  const viewBoxH = W + pad * 2;
-  const minVbX = -L / 2 - pad;
-  const minVbY = -W / 2 - pad;
-  const labelFontSize = Math.max(0.32, Math.min(0.75, Math.max(L, W) * 0.06));
-  const microFontSize = Math.max(0.24, labelFontSize * 0.72);
-  const markerR = Math.max(0.14, Math.min(0.28, Math.max(L, W) * 0.026));
+  const baseBounds = layout ? layout.totalBounds : contour.bounds;
+  const sideScale = Math.max(L, W, 4);
+
+  const extraLeft = layout
+    ? layout.ladoCaseta === 'extremo_somero'
+      ? Math.max(1.75, sideScale * 0.22)
+      : Math.max(1.1, sideScale * 0.14)
+    : Math.max(1.0, L * 0.22);
+  const extraRight = layout
+    ? layout.ladoCaseta === 'extremo_profundo'
+      ? Math.max(1.75, sideScale * 0.22)
+      : layout.ladoCaseta === 'extremo_somero'
+        ? Math.max(1.1, sideScale * 0.14)
+        : Math.max(0.55, sideScale * 0.07)
+    : Math.max(0.9, L * 0.2);
+  const extraTop = layout
+    ? layout.ladoCaseta === 'lateral_izquierdo'
+      ? Math.max(1.1, sideScale * 0.14)
+      : Math.max(1.05, sideScale * 0.13)
+    : Math.max(1.0, W * 0.24);
+  const extraBottom = layout
+    ? layout.ladoCaseta === 'lateral_derecho'
+      ? Math.max(1.25, sideScale * 0.16)
+      : layout.ladoCaseta === 'lateral_izquierdo'
+        ? Math.max(1.05, sideScale * 0.13)
+        : Math.max(0.65, sideScale * 0.08)
+    : Math.max(0.85, W * 0.22);
+
+  const minVbX = baseBounds.minX - extraLeft;
+  const maxVbX = baseBounds.maxX + extraRight;
+  const minVbY = baseBounds.minY - extraTop;
+  const maxVbY = baseBounds.maxY + extraBottom;
+  const viewBoxW = maxVbX - minVbX;
+  const viewBoxH = maxVbY - minVbY;
+
+  const labelFontSize = Math.max(0.34, Math.min(0.72, sideScale * 0.056));
+  const microFontSize = Math.max(0.28, Math.min(0.52, sideScale * 0.044));
+  const markerR = Math.max(0.14, Math.min(0.26, sideScale * 0.024));
+
+  const lengthLabelY =
+    layout?.ladoCaseta === 'lateral_izquierdo'
+      ? baseBounds.maxY + labelFontSize * 1.15
+      : baseBounds.minY - labelFontSize * 0.55;
+  const widthLabelX =
+    layout?.ladoCaseta === 'extremo_somero'
+      ? baseBounds.maxX + labelFontSize * 0.95
+      : baseBounds.minX - labelFontSize * 0.65;
+
+  const isHorizontalCaseta =
+    layout?.ladoCaseta === 'extremo_profundo' || layout?.ladoCaseta === 'extremo_somero';
+  const casetaLabelY =
+    layout?.ladoCaseta === 'lateral_izquierdo'
+      ? (layout?.casetaSalida.y || 0) - markerR * 1.65
+      : (layout?.casetaSalida.y || 0) + markerR * 2.35;
 
   return (
     <div className="w-full h-full flex flex-col items-center justify-center bg-white p-3">
@@ -52,80 +104,220 @@ const Pool2DBlueprint: React.FC<Props> = ({ shape, dims, hidraulica }) => {
 
         {layout && hidraulica && (
           <g>
-            {/* Trazado de tuberías hacia el punto de centralización */}
-            {layout.skimmers.map((sk, idx) => (
+            {/* 1. Circuito Skimmers (carril exterior azul, colector común) */}
+            {layout.routes.skimmers.stubs.map(([a, b], idx) => (
               <line
-                key={`pipe-sk-${idx}`}
-                x1={sk.x}
-                y1={sk.y}
-                x2={layout.colector.x}
-                y2={layout.colector.y}
-                stroke="#0369a1"
+                key={`sk-stub-${idx}`}
+                x1={a.x}
+                y1={a.y}
+                x2={b.x}
+                y2={b.y}
+                stroke="#0284c7"
                 strokeWidth={0.055}
-                strokeDasharray="0.18 0.1"
+                strokeLinecap="round"
               />
             ))}
-            {layout.sumideros.map((sum, idx) => (
-              <line
-                key={`pipe-sum-${idx}`}
-                x1={sum.x}
-                y1={sum.y}
-                x2={layout.colector.x}
-                y2={layout.colector.y}
-                stroke="#6366f1"
-                strokeWidth={0.055}
-                strokeDasharray="0.16 0.1"
+            {layout.routes.skimmers.header.length >= 2 && (
+              <polyline
+                points={ptsToSvg(layout.routes.skimmers.header)}
+                fill="none"
+                stroke="#0284c7"
+                strokeWidth={0.065}
+                strokeLinecap="round"
+                strokeLinejoin="round"
               />
-            ))}
+            )}
+            {layout.routes.skimmers.trunk.length >= 2 && (
+              <polyline
+                points={ptsToSvg(layout.routes.skimmers.trunk)}
+                fill="none"
+                stroke="#0284c7"
+                strokeWidth={0.065}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
             <line
-              x1={layout.limpiafondos.x}
-              y1={layout.limpiafondos.y}
-              x2={layout.colector.x}
-              y2={layout.colector.y}
-              stroke="#d97706"
-              strokeWidth={0.05}
-              strokeDasharray="0.16 0.1"
+              x1={layout.routes.skimmers.casetaRun[0].x}
+              y1={layout.routes.skimmers.casetaRun[0].y}
+              x2={layout.routes.skimmers.casetaRun[1].x}
+              y2={layout.routes.skimmers.casetaRun[1].y}
+              stroke="#0284c7"
+              strokeWidth={0.065}
+              strokeLinecap="round"
             />
-            {layout.impulsores.map((imp, idx) => (
-              <line
-                key={`pipe-imp-${idx}`}
-                x1={layout.colector.x}
-                y1={layout.colector.y}
-                x2={imp.x}
-                y2={imp.y}
-                stroke="#059669"
-                strokeWidth={0.05}
-                strokeDasharray="0.2 0.12"
-                opacity={0.8}
+            {layout.routes.skimmers.tees.map((t, idx) => (
+              <circle
+                key={`sk-tee-${idx}`}
+                cx={t.x}
+                cy={t.y}
+                r={0.08}
+                fill="#0284c7"
+                stroke="#ffffff"
+                strokeWidth={0.02}
               />
             ))}
 
-            {/* Salida principal de zanja hacia caseta depuradora */}
+            {/* 2. Circuito Impulsores (carril exterior verde, colector común) */}
+            {layout.routes.impulsores.stubs.map(([a, b], idx) => (
+              <line
+                key={`imp-stub-${idx}`}
+                x1={a.x}
+                y1={a.y}
+                x2={b.x}
+                y2={b.y}
+                stroke="#059669"
+                strokeWidth={0.055}
+                strokeLinecap="round"
+              />
+            ))}
+            {layout.routes.impulsores.header.length >= 2 && (
+              <polyline
+                points={ptsToSvg(layout.routes.impulsores.header)}
+                fill="none"
+                stroke="#059669"
+                strokeWidth={0.065}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+            {layout.routes.impulsores.trunk.length >= 2 && (
+              <polyline
+                points={ptsToSvg(layout.routes.impulsores.trunk)}
+                fill="none"
+                stroke="#059669"
+                strokeWidth={0.065}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
             <line
-              x1={layout.colector.x}
-              y1={layout.colector.y}
-              x2={layout.casetaSalida.x}
-              y2={layout.casetaSalida.y}
-              stroke="#0f172a"
-              strokeWidth={0.09}
+              x1={layout.routes.impulsores.casetaRun[0].x}
+              y1={layout.routes.impulsores.casetaRun[0].y}
+              x2={layout.routes.impulsores.casetaRun[1].x}
+              y2={layout.routes.impulsores.casetaRun[1].y}
+              stroke="#059669"
+              strokeWidth={0.065}
+              strokeLinecap="round"
+            />
+            {layout.routes.impulsores.tees.map((t, idx) => (
+              <circle
+                key={`imp-tee-${idx}`}
+                cx={t.x}
+                cy={t.y}
+                r={0.08}
+                fill="#059669"
+                stroke="#ffffff"
+                strokeWidth={0.02}
+              />
+            ))}
+
+            {/* 3. Circuito Toma Limpiafondos (carril exterior ámbar) */}
+            {layout.routes.limpiafondos.stubs.map(([a, b], idx) => (
+              <line
+                key={`lf-stub-${idx}`}
+                x1={a.x}
+                y1={a.y}
+                x2={b.x}
+                y2={b.y}
+                stroke="#d97706"
+                strokeWidth={0.055}
+                strokeLinecap="round"
+              />
+            ))}
+            {layout.routes.limpiafondos.trunk.length >= 2 && (
+              <polyline
+                points={ptsToSvg(layout.routes.limpiafondos.trunk)}
+                fill="none"
+                stroke="#d97706"
+                strokeWidth={0.06}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+            <line
+              x1={layout.routes.limpiafondos.casetaRun[0].x}
+              y1={layout.routes.limpiafondos.casetaRun[0].y}
+              x2={layout.routes.limpiafondos.casetaRun[1].x}
+              y2={layout.routes.limpiafondos.casetaRun[1].y}
+              stroke="#d97706"
+              strokeWidth={0.06}
+              strokeLinecap="round"
+            />
+
+            {/* 4. Sumidero de fondo: discontinuo bajo solera, continuo al salir al exterior */}
+            {layout.routes.sumidero.underSlabBranches.map((branch, idx) => (
+              <polyline
+                key={`sum-br-${idx}`}
+                points={ptsToSvg(branch)}
+                fill="none"
+                stroke="#4f46e5"
+                strokeWidth={0.055}
+                strokeDasharray="0.2 0.13"
+                strokeLinecap="round"
+              />
+            ))}
+            {layout.routes.sumidero.underSlabMain.length >= 2 && (
+              <polyline
+                points={ptsToSvg(layout.routes.sumidero.underSlabMain)}
+                fill="none"
+                stroke="#4f46e5"
+                strokeWidth={0.06}
+                strokeDasharray="0.22 0.14"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+            {layout.routes.sumidero.exteriorTrunk.length >= 2 && (
+              <polyline
+                points={ptsToSvg(layout.routes.sumidero.exteriorTrunk)}
+                fill="none"
+                stroke="#4f46e5"
+                strokeWidth={0.06}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+            <line
+              x1={layout.routes.sumidero.casetaRun[0].x}
+              y1={layout.routes.sumidero.casetaRun[0].y}
+              x2={layout.routes.sumidero.casetaRun[1].x}
+              y2={layout.routes.sumidero.casetaRun[1].y}
+              stroke="#4f46e5"
+              strokeWidth={0.06}
+              strokeLinecap="round"
             />
             <circle
-              cx={layout.colector.x}
-              cy={layout.colector.y}
-              r={markerR * 0.8}
+              cx={layout.routes.sumidero.riserPoint.x}
+              cy={layout.routes.sumidero.riserPoint.y}
+              r={0.075}
+              fill="#4f46e5"
+              stroke="#ffffff"
+              strokeWidth={0.02}
+            />
+
+            {/* Colector de centralización (4 tomas ordenadas) */}
+            <rect
+              x={layout.colector.x - (isHorizontalCaseta ? 0.08 : 0.3)}
+              y={layout.colector.y - (isHorizontalCaseta ? 0.3 : 0.08)}
+              width={isHorizontalCaseta ? 0.16 : 0.6}
+              height={isHorizontalCaseta ? 0.6 : 0.16}
+              rx={0.04}
               fill="#0f172a"
             />
+
+            {/* Caseta depuradora */}
             <rect
-              x={layout.casetaSalida.x - markerR * 1.1}
-              y={layout.casetaSalida.y - markerR * 0.9}
-              width={markerR * 2.2}
-              height={markerR * 1.8}
+              x={layout.casetaSalida.x - (isHorizontalCaseta ? 0.24 : 0.32)}
+              y={layout.casetaSalida.y - (isHorizontalCaseta ? 0.32 : 0.22)}
+              width={isHorizontalCaseta ? 0.48 : 0.64}
+              height={isHorizontalCaseta ? 0.64 : 0.44}
               rx={0.06}
               fill="#0f172a"
             />
             <text
               x={layout.casetaSalida.x}
-              y={layout.casetaSalida.y + markerR * 2.1}
+              y={casetaLabelY}
               fontSize={microFontSize}
               fontWeight="bold"
               textAnchor="middle"
@@ -136,21 +328,20 @@ const Pool2DBlueprint: React.FC<Props> = ({ shape, dims, hidraulica }) => {
 
             {/* Skimmers (borde profundo) */}
             {layout.skimmers.map((sk, idx) => (
-              <g key={`sk-${idx}`}>
-                <rect
-                  x={sk.x - markerR * 0.7}
-                  y={sk.y - markerR * 0.9}
-                  width={markerR * 1.4}
-                  height={markerR * 1.8}
-                  rx={0.04}
-                  fill="#0284c7"
-                  stroke="#ffffff"
-                  strokeWidth={0.03}
-                />
-              </g>
+              <rect
+                key={`sk-${idx}`}
+                x={sk.x - markerR * 0.7}
+                y={sk.y - markerR * 0.9}
+                width={markerR * 1.4}
+                height={markerR * 1.8}
+                rx={0.04}
+                fill="#0284c7"
+                stroke="#ffffff"
+                strokeWidth={0.03}
+              />
             ))}
 
-            {/* Boquillas de impulsión + flechas de flujo */}
+            {/* Boquillas de impulsión + flechas de flujo hacia el interior */}
             {layout.impulsores.map((imp, idx) => (
               <g key={`imp-${idx}`}>
                 <circle
@@ -218,16 +409,16 @@ const Pool2DBlueprint: React.FC<Props> = ({ shape, dims, hidraulica }) => {
           </g>
         )}
 
-        <text x={0} y={-W / 2 - pad * 0.42} fontSize={labelFontSize} textAnchor="middle" fill="#555">
+        <text x={0} y={lengthLabelY} fontSize={labelFontSize} textAnchor="middle" fill="#475569">
           {L.toFixed(1)}m
         </text>
         <text
-          x={-L / 2 - pad * 0.42}
+          x={widthLabelX}
           y={0}
           fontSize={labelFontSize}
           textAnchor="middle"
-          fill="#555"
-          transform={`rotate(-90, ${-L / 2 - pad * 0.42}, 0)`}
+          fill="#475569"
+          transform={`rotate(-90, ${widthLabelX}, 0)`}
         >
           {W.toFixed(1)}m
         </text>
@@ -244,15 +435,15 @@ const Pool2DBlueprint: React.FC<Props> = ({ shape, dims, hidraulica }) => {
             <span>Impulsores ({hidraulica.numImpulsores})</span>
           </div>
           <div className="flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block shrink-0" />
-            <span>Sumidero ({hidraulica.numSumideros})</span>
+            <span className="w-2.5 h-2 rounded-full bg-indigo-600 inline-block shrink-0" />
+            <span>Sumidero ({hidraulica.numSumideros}) · solera</span>
           </div>
           <div className="flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block shrink-0" />
             <span>Limpiafondos (1)</span>
           </div>
           <div className="col-span-2 flex items-center justify-between pt-0.5 text-[10px] font-semibold text-navy">
-            <span>→ Caseta ({hidraulica.distanciaCasetaM} m)</span>
+            <span>4 líneas exteriores → Caseta ({hidraulica.distanciaCasetaM} m)</span>
             <span>
               Ø{hidraulica.diametroAspiracionMm} / Ø{hidraulica.diametroImpulsionMm} mm
             </span>
