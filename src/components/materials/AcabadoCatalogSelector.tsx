@@ -1,13 +1,23 @@
-import { Check, Droplets, ExternalLink } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import { Check, Droplets, ExternalLink, Maximize2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { GAMAS_ACABADOS_ORDER, GamaAcabado } from '../../data/acabadosCatalogoBase';
-import { AcabadoSelectableItem, groupAcabadosByFamily } from '../../utils/acabadosHelpers';
+import { FormatoPiezaCm } from '../../features/presupuestos/types/presupuestos';
+import {
+  AcabadoFamilyGroup,
+  AcabadoSelectableItem,
+  formatFormatoPiezaLabel,
+  getDefaultFormatoPieza,
+  getFormatosPresetsParaFamilia,
+  groupAcabadosByFamily,
+} from '../../utils/acabadosHelpers';
 
 interface AcabadoCatalogSelectorProps {
   tipo: 'recubrimiento' | 'coronacion';
   items: AcabadoSelectableItem[];
   selectedId?: string;
+  selectedFormato?: FormatoPiezaCm;
   onSelect: (item: AcabadoSelectableItem) => void;
+  onFormatoChange?: (formato: FormatoPiezaCm | undefined) => void;
   medida?: number;
   incluidoEnImpermeabilizacion?: boolean;
   compact?: boolean;
@@ -81,11 +91,21 @@ function getSwatchStyle(item: AcabadoSelectableItem): React.CSSProperties {
   }
 }
 
+const isSameFormato = (a?: FormatoPiezaCm | null, b?: FormatoPiezaCm | null): boolean => {
+  if (!a || !b) return false;
+  return (
+    Math.abs(Number(a.largo) - Number(b.largo)) < 0.01 &&
+    Math.abs(Number(a.ancho) - Number(b.ancho)) < 0.01
+  );
+};
+
 export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
   tipo,
   items,
   selectedId,
+  selectedFormato,
   onSelect,
+  onFormatoChange,
   medida = 0,
   incluidoEnImpermeabilizacion = false,
   compact = false,
@@ -102,14 +122,35 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
     () => selectedItem?.familia || groups[0]?.familia || ''
   );
   const [activeGama, setActiveGama] = useState<'Todas' | GamaAcabado>('Todas');
+  const [customOpen, setCustomOpen] = useState<boolean>(
+    () => Boolean(selectedFormato?.esPersonalizado)
+  );
+  const [customLargo, setCustomLargo] = useState<string>(
+    () => String(selectedFormato?.largo ?? 60)
+  );
+  const [customAncho, setCustomAncho] = useState<string>(
+    () => String(selectedFormato?.ancho ?? 30)
+  );
 
+  const prevSelectedIdRef = useRef<string | undefined>(selectedId);
+  const lastSelectedByFamiliaRef = useRef<Record<string, string>>({});
+
+  // Sincroniza activeFamilia SOLO cuando selectedId cambia desde fuera (ej. carga inicial o borrador),
+  // nunca revirtiendo el clic manual del usuario en otra tarjeta de familia.
   useEffect(() => {
     if (selectedItem?.familia) {
-      setActiveFamilia(selectedItem.familia);
+      lastSelectedByFamiliaRef.current[selectedItem.familia] = selectedItem.id;
+    }
+
+    if (selectedId !== prevSelectedIdRef.current) {
+      prevSelectedIdRef.current = selectedId;
+      if (selectedItem?.familia) {
+        setActiveFamilia(selectedItem.familia);
+      }
     } else if (!activeFamilia && groups[0]?.familia) {
       setActiveFamilia(groups[0].familia);
     }
-  }, [selectedItem?.familia, groups, activeFamilia]);
+  }, [selectedId, selectedItem, groups, activeFamilia]);
 
   const currentGroup = useMemo(
     () => groups.find(g => g.familia === activeFamilia) || groups[0],
@@ -121,6 +162,82 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
     if (activeGama === 'Todas') return currentGroup.items;
     return currentGroup.items.filter(i => i.gama === activeGama);
   }, [currentGroup, activeGama]);
+
+  const formatPresets = useMemo(
+    () =>
+      currentGroup ? getFormatosPresetsParaFamilia(currentGroup.familia, tipo) : [],
+    [currentGroup, tipo]
+  );
+
+  const activeFormato = useMemo(() => {
+    if (formatPresets.length === 0) return undefined;
+    if (selectedFormato && selectedFormato.largo > 0 && selectedFormato.ancho > 0) {
+      return selectedFormato;
+    }
+    return currentGroup ? getDefaultFormatoPieza(currentGroup.familia, tipo) : undefined;
+  }, [formatPresets.length, selectedFormato, currentGroup, tipo]);
+
+  const applyFormat = (nextFormat: FormatoPiezaCm | undefined) => {
+    onFormatoChange?.(nextFormat);
+    if (selectedItem && currentGroup && selectedItem.familia === currentGroup.familia) {
+      onSelect({ ...selectedItem, formatoPiezaCm: nextFormat });
+    }
+  };
+
+  const handleSelectFamily = (group: AcabadoFamilyGroup) => {
+    setActiveFamilia(group.familia);
+    setActiveGama('Todas');
+    setCustomOpen(false);
+
+    const lastId = lastSelectedByFamiliaRef.current[group.familia];
+    const targetModel = group.items.find(i => i.id === lastId) || group.items[0];
+    if (!targetModel) return;
+
+    const newFamilyPresets = getFormatosPresetsParaFamilia(group.familia, tipo);
+    const nextFormat =
+      newFamilyPresets.length > 0
+        ? tipo === 'coronacion' && selectedFormato && selectedFormato.largo > 0 && selectedFormato.ancho > 0
+          ? selectedFormato
+          : getDefaultFormatoPieza(group.familia, tipo)
+        : undefined;
+
+    prevSelectedIdRef.current = targetModel.id;
+    lastSelectedByFamiliaRef.current[group.familia] = targetModel.id;
+    onFormatoChange?.(nextFormat);
+    onSelect({ ...targetModel, formatoPiezaCm: nextFormat });
+  };
+
+  const handleSelectModel = (item: AcabadoSelectableItem) => {
+    prevSelectedIdRef.current = item.id;
+    lastSelectedByFamiliaRef.current[item.familia] = item.id;
+
+    const itemPresets = getFormatosPresetsParaFamilia(item.familia, tipo);
+    const effectiveFormat =
+      itemPresets.length > 0
+        ? selectedFormato && selectedFormato.largo > 0 && selectedFormato.ancho > 0
+          ? selectedFormato
+          : getDefaultFormatoPieza(item.familia, tipo)
+        : undefined;
+
+    onFormatoChange?.(effectiveFormat);
+    onSelect({ ...item, formatoPiezaCm: effectiveFormat });
+  };
+
+  const handleCustomDimensionChange = (nextLargoStr: string, nextAnchoStr: string) => {
+    setCustomLargo(nextLargoStr);
+    setCustomAncho(nextAnchoStr);
+    const largo = parseFloat(nextLargoStr);
+    const ancho = parseFloat(nextAnchoStr);
+    if (Number.isFinite(largo) && Number.isFinite(ancho) && largo >= 2 && ancho >= 2) {
+      const customFmt: FormatoPiezaCm = {
+        largo: Math.min(300, largo),
+        ancho: Math.min(300, ancho),
+        esPersonalizado: true,
+        etiqueta: formatFormatoPiezaLabel({ largo: Math.min(300, largo), ancho: Math.min(300, ancho) }),
+      };
+      applyFormat(customFmt);
+    }
+  };
 
   if (groups.length === 0) {
     return (
@@ -142,13 +259,12 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
             <button
               key={group.familia}
               type="button"
-              onClick={() => {
-                setActiveFamilia(group.familia);
-                setActiveGama('Todas');
-              }}
+              data-family-card={group.familia}
+              aria-pressed={isFamilyActive}
+              onClick={() => handleSelectFamily(group)}
               className={`p-3 rounded-xl border text-left transition-all flex flex-col gap-1.5 ${
                 isFamilyActive
-                  ? 'border-cyan bg-white shadow-sm ring-1 ring-cyan'
+                  ? 'border-cyan bg-white shadow-sm ring-2 ring-cyan/70'
                   : 'border-gray-200 bg-white/80 hover:border-slate-300 hover:bg-white'
               }`}
             >
@@ -185,7 +301,7 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
         })}
       </div>
 
-      {/* 2. Filtro por Gama (Básico | Medio | Extra) */}
+      {/* 2. Panel de Gama + Medidas de Pieza + Cuadrícula de colores */}
       {currentGroup && (
         <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -229,6 +345,96 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
             </div>
           </div>
 
+          {/* Selector de medidas reales de pieza/baldosa en cm */}
+          {formatPresets.length > 0 && (
+            <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                  <Maximize2 size={12} className="text-cyan" />
+                  Formato de pieza en 3D
+                </span>
+                {activeFormato && (
+                  <span className="text-[11px] font-mono font-semibold text-cyan-800">
+                    {formatFormatoPiezaLabel(activeFormato)}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {formatPresets.map(preset => {
+                  const isPresetActive = !customOpen && isSameFormato(activeFormato, preset);
+                  return (
+                    <button
+                      key={preset.etiqueta}
+                      type="button"
+                      onClick={() => {
+                        setCustomOpen(false);
+                        applyFormat({ ...preset });
+                      }}
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                        isPresetActive
+                          ? 'bg-navy text-white border-navy'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-cyan'
+                      }`}
+                    >
+                      {preset.etiqueta}
+                    </button>
+                  );
+                })}
+
+                {currentGroup.familia !== 'gresite' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomOpen(true);
+                      if (activeFormato) {
+                        setCustomLargo(String(activeFormato.largo));
+                        setCustomAncho(String(activeFormato.ancho));
+                      }
+                    }}
+                    className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                      customOpen || activeFormato?.esPersonalizado
+                        ? 'bg-cyan text-white border-cyan'
+                        : 'bg-white text-slate-600 border-slate-200 hover:border-cyan'
+                    }`}
+                  >
+                    Personalizado
+                  </button>
+                )}
+              </div>
+
+              {customOpen && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <label className="text-[11px] text-slate-600 flex items-center gap-1">
+                    Largo (cm):
+                    <input
+                      type="number"
+                      min={5}
+                      max={300}
+                      step={1}
+                      value={customLargo}
+                      onChange={e => handleCustomDimensionChange(e.target.value, customAncho)}
+                      className="w-16 px-1.5 py-1 border border-slate-300 rounded text-xs font-mono bg-white"
+                    />
+                  </label>
+                  <span className="text-xs text-slate-400">×</span>
+                  <label className="text-[11px] text-slate-600 flex items-center gap-1">
+                    Ancho (cm):
+                    <input
+                      type="number"
+                      min={5}
+                      max={300}
+                      step={1}
+                      value={customAncho}
+                      onChange={e => handleCustomDimensionChange(customLargo, e.target.value)}
+                      className="w-16 px-1.5 py-1 border border-slate-300 rounded text-xs font-mono bg-white"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 3. Cuadrícula de muestras reales de color (swatches) */}
           <div className={`grid gap-2.5 ${compact ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'}`}>
             {visibleModels.map(item => {
@@ -239,7 +445,7 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => onSelect(item)}
+                  onClick={() => handleSelectModel(item)}
                   className={`group relative flex flex-col rounded-xl border-2 text-left overflow-hidden transition-all bg-white ${
                     isSelected
                       ? 'border-cyan shadow-md ring-1 ring-cyan'

@@ -708,7 +708,25 @@ export function buildHollowCopingGeometry(
   // Rotar exactamente igual que (x2d, y2d) -> (X=x2d, Y=height, Z=-y2d)
   geo.rotateX(-Math.PI / 2);
 
-  // Recalcular UVs métricos en plano X-Z para texturizado uniforme en metros
+  // Recalcular UVs perimetrales reales en metros:
+  // u = distancia a lo largo del contorno (m), v = distancia radial desde el borde interior (m)
+  // Esto alinea juntas transversales de piedra/hormigón y lamas longitudinales de composite/madera.
+  const contour = contourData.contour;
+  const segments: { ax: number; ay: number; dx: number; dy: number; lenSq: number; len: number; uStart: number }[] = [];
+  let uTotal = 0;
+  for (let i = 0; i < contour.length; i++) {
+    const a = contour[i];
+    const b = contour[(i + 1) % contour.length];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    const len = Math.sqrt(lenSq);
+    if (lenSq > 1e-10) {
+      segments.push({ ax: a.x, ay: a.y, dx, dy, lenSq, len, uStart: uTotal });
+      uTotal += len;
+    }
+  }
+
   const posAttr = geo.getAttribute('position');
   const uvAttr = geo.getAttribute('uv');
   if (posAttr && uvAttr) {
@@ -716,7 +734,33 @@ export function buildHollowCopingGeometry(
       const vx = posAttr.getX(i);
       const vy = posAttr.getY(i);
       const vz = posAttr.getZ(i);
-      uvAttr.setXY(i, vx + vy * 0.25, vz + vy * 0.25);
+      const px = vx;
+      const py = -vz;
+
+      if (segments.length === 0) {
+        uvAttr.setXY(i, vx + vy * 0.25, vz + vy * 0.25);
+        continue;
+      }
+
+      let bestDistSq = Infinity;
+      let bestU = 0;
+      for (let s = 0; s < segments.length; s++) {
+        const seg = segments[s];
+        const t = Math.max(
+          0,
+          Math.min(1, ((px - seg.ax) * seg.dx + (py - seg.ay) * seg.dy) / seg.lenSq)
+        );
+        const qx = seg.ax + t * seg.dx;
+        const qy = seg.ay + t * seg.dy;
+        const dSq = (px - qx) * (px - qx) + (py - qy) * (py - qy);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestU = seg.uStart + t * seg.len;
+        }
+      }
+
+      const radialV = Math.sqrt(bestDistSq) + Math.abs(vy) * 0.35;
+      uvAttr.setXY(i, bestU, radialV);
     }
     uvAttr.needsUpdate = true;
   }

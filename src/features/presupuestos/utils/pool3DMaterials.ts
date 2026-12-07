@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import * as THREE from 'three';
-import { ImpermeabilizacionSeleccion, Material } from '../types/presupuestos';
+import { FormatoPiezaCm, ImpermeabilizacionSeleccion, Material } from '../types/presupuestos';
 
 export type CoatingPattern =
   | 'gresite'
@@ -12,6 +12,17 @@ export type CoatingPattern =
 
 export type CopingPattern = 'piedra' | 'composite' | 'madera' | 'hormigon';
 
+export interface TileRepeatMetrics {
+  cellsU: number;
+  cellsV: number;
+  pieceLargoM: number;
+  pieceAnchoM: number;
+  spanUMeters: number;
+  spanVMeters: number;
+  repeatU: number;
+  repeatV: number;
+}
+
 export interface CoatingMaterialDescriptor {
   pattern: CoatingPattern;
   label: string;
@@ -21,6 +32,9 @@ export interface CoatingMaterialDescriptor {
   roughness: number;
   metalness: number;
   tileRepeatMeters: number;
+  tileRepeatU: number;
+  tileRepeatV: number;
+  formatoPiezaCm?: FormatoPiezaCm;
   waterTint: string;
   remoteUrl?: string;
 }
@@ -34,7 +48,110 @@ export interface CopingMaterialDescriptor {
   roughness: number;
   metalness: number;
   tileRepeatMeters: number;
+  tileRepeatU: number;
+  tileRepeatV: number;
+  formatoPiezaCm?: FormatoPiezaCm;
   remoteUrl?: string;
+}
+
+export function computeTileRepeatMetrics(
+  pattern: CoatingPattern | CopingPattern,
+  formatoPiezaCm?: FormatoPiezaCm | null
+): TileRepeatMetrics {
+  const safeLargoCm =
+    formatoPiezaCm && Number(formatoPiezaCm.largo) > 0 ? Number(formatoPiezaCm.largo) : undefined;
+  const safeAnchoCm =
+    formatoPiezaCm && Number(formatoPiezaCm.ancho) > 0 ? Number(formatoPiezaCm.ancho) : undefined;
+
+  if (pattern === 'porcelanico') {
+    const pieceLargoM = Math.max(0.05, (safeLargoCm ?? 60) / 100);
+    const pieceAnchoM = Math.max(0.05, (safeAnchoCm ?? 60) / 100);
+    const cellsU = 2;
+    const cellsV = 2;
+    const spanUMeters = cellsU * pieceLargoM;
+    const spanVMeters = cellsV * pieceAnchoM;
+    return {
+      cellsU,
+      cellsV,
+      pieceLargoM,
+      pieceAnchoM,
+      spanUMeters,
+      spanVMeters,
+      repeatU: 1 / spanUMeters,
+      repeatV: 1 / spanVMeters,
+    };
+  }
+
+  if (pattern === 'gresite') {
+    const sideCm = safeLargoCm ?? 2.5;
+    const pieceLargoM = Math.max(0.015, sideCm / 100);
+    const pieceAnchoM = Math.max(0.015, (safeAnchoCm ?? sideCm) / 100);
+    const cellsU = 16;
+    const cellsV = 16;
+    const spanUMeters = cellsU * pieceLargoM;
+    const spanVMeters = cellsV * pieceAnchoM;
+    return {
+      cellsU,
+      cellsV,
+      pieceLargoM,
+      pieceAnchoM,
+      spanUMeters,
+      spanVMeters,
+      repeatU: 1 / spanUMeters,
+      repeatV: 1 / spanVMeters,
+    };
+  }
+
+  if (pattern === 'piedra' || pattern === 'hormigon') {
+    const pieceLargoM = Math.max(0.15, (safeLargoCm ?? 60) / 100);
+    const pieceAnchoM = Math.max(0.15, (safeAnchoCm ?? 33) / 100);
+    const cellsU = 2;
+    const cellsV = 1;
+    const spanUMeters = cellsU * pieceLargoM;
+    const spanVMeters = cellsV * pieceAnchoM;
+    return {
+      cellsU,
+      cellsV,
+      pieceLargoM,
+      pieceAnchoM,
+      spanUMeters,
+      spanVMeters,
+      repeatU: 1 / spanUMeters,
+      repeatV: 1 / spanVMeters,
+    };
+  }
+
+  if (pattern === 'composite' || pattern === 'madera') {
+    const pieceLargoM = Math.max(0.25, (safeLargoCm ?? 100) / 100);
+    const pieceAnchoM = Math.max(0.15, (safeAnchoCm ?? 33) / 100);
+    const cellsU = 1;
+    const cellsV = 4;
+    const spanUMeters = pieceLargoM;
+    const spanVMeters = pieceAnchoM;
+    return {
+      cellsU,
+      cellsV,
+      pieceLargoM,
+      pieceAnchoM,
+      spanUMeters,
+      spanVMeters,
+      repeatU: 1 / spanUMeters,
+      repeatV: 1 / spanVMeters,
+    };
+  }
+
+  const defaultSpan =
+    pattern === 'liner' ? 1.4 : pattern === 'microcemento' ? 1.6 : 2.0;
+  return {
+    cellsU: 1,
+    cellsV: 1,
+    pieceLargoM: defaultSpan,
+    pieceAnchoM: defaultSpan,
+    spanUMeters: defaultSpan,
+    spanVMeters: defaultSpan,
+    repeatU: 1 / defaultSpan,
+    repeatV: 1 / defaultSpan,
+  };
 }
 
 const isUsableHex = (c?: string): c is string =>
@@ -169,7 +286,10 @@ export function resolveCoatingMaterialDescriptor(input?: {
 
   const defaultsByPattern: Record<
     CoatingPattern,
-    Omit<CoatingMaterialDescriptor, 'pattern' | 'label' | 'remoteUrl'>
+    Omit<
+      CoatingMaterialDescriptor,
+      'pattern' | 'label' | 'remoteUrl' | 'tileRepeatU' | 'tileRepeatV' | 'formatoPiezaCm'
+    >
   > = {
     liner: {
       baseColor: '#0891b2',
@@ -249,6 +369,8 @@ export function resolveCoatingMaterialDescriptor(input?: {
   const groutColor =
     customGrout || (customColor ? adjustHexLightness(customColor, -0.14) : def.groutColor);
   const waterTint = customWaterTint || def.waterTint;
+  const formatoPiezaCm = recubrimiento?.formatoPiezaCm;
+  const repeatMetrics = computeTileRepeatMetrics(pattern, formatoPiezaCm);
 
   return {
     pattern,
@@ -258,7 +380,10 @@ export function resolveCoatingMaterialDescriptor(input?: {
     groutColor,
     roughness: def.roughness,
     metalness: def.metalness,
-    tileRepeatMeters: def.tileRepeatMeters,
+    tileRepeatMeters: repeatMetrics.spanUMeters,
+    tileRepeatU: repeatMetrics.repeatU,
+    tileRepeatV: repeatMetrics.repeatV,
+    formatoPiezaCm,
     waterTint,
     remoteUrl,
   };
@@ -318,7 +443,10 @@ export function resolveCopingMaterialDescriptor(input?: {
 
   const defaultsByPattern: Record<
     CopingPattern,
-    Omit<CopingMaterialDescriptor, 'pattern' | 'label' | 'remoteUrl'>
+    Omit<
+      CopingMaterialDescriptor,
+      'pattern' | 'label' | 'remoteUrl' | 'tileRepeatU' | 'tileRepeatV' | 'formatoPiezaCm'
+    >
   > = {
     composite: {
       baseColor: '#785a40',
@@ -367,6 +495,8 @@ export function resolveCopingMaterialDescriptor(input?: {
     customSecondary || (customColor ? adjustHexLightness(customColor, -0.09) : def.accentColor);
   const groutColor =
     customGrout || (customColor ? adjustHexLightness(customColor, -0.2) : def.groutColor);
+  const formatoPiezaCm = coronacion?.formatoPiezaCm;
+  const repeatMetrics = computeTileRepeatMetrics(pattern, formatoPiezaCm);
 
   return {
     pattern,
@@ -376,7 +506,10 @@ export function resolveCopingMaterialDescriptor(input?: {
     groutColor,
     roughness: def.roughness,
     metalness: def.metalness,
-    tileRepeatMeters: def.tileRepeatMeters,
+    tileRepeatMeters: repeatMetrics.spanUMeters,
+    tileRepeatU: repeatMetrics.repeatU,
+    tileRepeatV: repeatMetrics.repeatV,
+    formatoPiezaCm,
     remoteUrl,
   };
 }
@@ -388,13 +521,13 @@ function deterministicNoise(seed: number): number {
 
 function configureTexture(
   tex: THREE.Texture,
-  repeatMeters: number,
+  repeatU: number,
+  repeatV: number = repeatU,
   isColor = true
 ): THREE.Texture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  const rep = 1 / Math.max(0.2, repeatMeters);
-  tex.repeat.set(rep, rep);
+  tex.repeat.set(Math.max(0.05, repeatU), Math.max(0.05, repeatV));
   tex.anisotropy = 8;
   if (isColor) {
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -451,11 +584,12 @@ export function createProceduralCoatingTexture(
       }
     }
   } else if (desc.pattern === 'porcelanico') {
-    const cols = 4;
-    const rows = 4;
+    const cols = 2;
+    const rows = 2;
     const w = size / cols;
     const h = size / rows;
     const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.45);
+    const bevelTone = adjustHexLightness(desc.baseColor, 0.08);
     ctx.fillStyle = desc.groutColor;
     ctx.fillRect(0, 0, size, size);
 
@@ -463,19 +597,24 @@ export function createProceduralCoatingTexture(
       for (let y = 0; y < rows; y++) {
         const rnd = deterministicNoise(x * 19 + y * 43);
         ctx.fillStyle = rnd > 0.62 ? desc.baseColor : rnd > 0.25 ? midTone : desc.accentColor;
-        ctx.fillRect(x * w + 2, y * h + 2, w - 4, h - 4);
+        ctx.fillRect(x * w + 4, y * h + 4, w - 8, h - 8);
+
+        // Bisel superior e izquierdo sutil para distinguir cada baldosa
+        ctx.strokeStyle = bevelTone;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x * w + 5, y * h + 5, w - 10, h - 10);
 
         ctx.strokeStyle = rnd > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.06)';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.moveTo(x * w + 8, y * h + rnd * (h - 16) + 8);
+        ctx.moveTo(x * w + 12, y * h + rnd * (h - 24) + 12);
         ctx.bezierCurveTo(
           x * w + w * 0.4,
           y * h + h * 0.3,
           x * w + w * 0.7,
           y * h + h * 0.7,
-          x * w + w - 8,
-          y * h + (1 - rnd) * (h - 16) + 8
+          x * w + w - 12,
+          y * h + (1 - rnd) * (h - 24) + 12
         );
         ctx.stroke();
       }
@@ -518,7 +657,7 @@ export function createProceduralCoatingTexture(
   }
 
   const tex = new THREE.CanvasTexture(canvas);
-  return configureTexture(tex, desc.tileRepeatMeters, true) as THREE.CanvasTexture;
+  return configureTexture(tex, desc.tileRepeatU, desc.tileRepeatV, true) as THREE.CanvasTexture;
 }
 
 export function createProceduralCopingTexture(
@@ -536,63 +675,108 @@ export function createProceduralCopingTexture(
   ctx.fillRect(0, 0, size, size);
 
   if (desc.pattern === 'composite' || desc.pattern === 'madera') {
-    const slats = 8;
+    const slats = 4;
     const slatH = size / slats;
     const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.5);
     for (let i = 0; i < slats; i++) {
       const rnd = deterministicNoise(i * 23);
       ctx.fillStyle = rnd > 0.6 ? desc.baseColor : rnd > 0.25 ? midTone : desc.accentColor;
-      ctx.fillRect(0, i * slatH + 2, size, slatH - 4);
-      // Ranura oscura entre lamas
+      ctx.fillRect(0, i * slatH + 3, size, slatH - 6);
+      // Ranura oscura entre lamas longitudinales
       ctx.fillStyle = desc.groutColor;
-      ctx.fillRect(0, (i + 1) * slatH - 2, size, 3);
+      ctx.fillRect(0, (i + 1) * slatH - 3, size, 5);
 
-      // Vetas longitudinales
-      ctx.globalAlpha = desc.pattern === 'madera' ? 0.24 : 0.14;
+      // Testa / junta transversal escalonada entre lamas
+      const jointX = ((i * 193 + 96) % (size - 40)) + 20;
+      ctx.fillRect(jointX, i * slatH + 2, 3, slatH - 4);
+
+      // Vetas longitudinales de madera/composite
+      ctx.globalAlpha = desc.pattern === 'madera' ? 0.28 : 0.16;
       ctx.strokeStyle = desc.groutColor;
-      ctx.lineWidth = 1.5;
-      for (let v = 0; v < 5; v++) {
-        const yOff = i * slatH + ((v + 1) * slatH) / 6;
+      ctx.lineWidth = 1.6;
+      for (let v = 0; v < 6; v++) {
+        const yOff = i * slatH + ((v + 1) * slatH) / 7;
         ctx.beginPath();
         ctx.moveTo(0, yOff);
-        ctx.lineTo(size, yOff + (deterministicNoise(i * 10 + v) - 0.5) * 6);
+        ctx.lineTo(size, yOff + (deterministicNoise(i * 10 + v) - 0.5) * 8);
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
     }
-  } else {
-    // Piedra natural / Hormigón en losas
+  } else if (desc.pattern === 'hormigon') {
+    // Bloques prefabricados arquitectónicos con junta transversal nítida y bisel limpio
     const cols = 2;
-    const rows = 4;
     const w = size / cols;
-    const h = size / rows;
     const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.5);
+    const bevelHighlight = adjustHexLightness(desc.baseColor, 0.12);
     ctx.fillStyle = desc.groutColor;
     ctx.fillRect(0, 0, size, size);
 
     for (let x = 0; x < cols; x++) {
-      for (let y = 0; y < rows; y++) {
-        const rnd = deterministicNoise(x * 37 + y * 53);
-        ctx.fillStyle = rnd > 0.6 ? desc.baseColor : rnd > 0.25 ? midTone : desc.accentColor;
-        ctx.fillRect(x * w + 2, y * h + 2, w - 4, h - 4);
+      const rnd = deterministicNoise(x * 37 + 11);
+      ctx.fillStyle = rnd > 0.5 ? desc.baseColor : midTone;
+      ctx.fillRect(x * w + 5, 6, w - 10, size - 12);
 
-        if (desc.pattern === 'piedra') {
-          ctx.globalAlpha = 0.2;
-          ctx.strokeStyle = desc.groutColor;
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          ctx.moveTo(x * w + 6, y * h + rnd * (h - 12) + 6);
-          ctx.lineTo(x * w + w - 6, y * h + (1 - rnd) * (h - 12) + 6);
-          ctx.stroke();
-          ctx.globalAlpha = 1;
-        }
+      // Bisel arquitectónico perimetral de cada pieza prefabricada
+      ctx.strokeStyle = bevelHighlight;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x * w + 7, 8, w - 14, size - 16);
+
+      // Micro-poro fino uniforme de hormigón fratasado
+      for (let i = 0; i < 220; i++) {
+        const rx = x * w + 10 + deterministicNoise(x * 500 + i * 17) * (w - 20);
+        const ry = 12 + deterministicNoise(x * 700 + i * 41) * (size - 24);
+        ctx.globalAlpha = 0.12;
+        ctx.fillStyle = i % 2 === 0 ? desc.accentColor : desc.groutColor;
+        ctx.fillRect(rx, ry, 2, 2);
       }
+      ctx.globalAlpha = 1;
+    }
+  } else {
+    // Piedra natural: losas independientes con juntas transversales marcadas y veta mineral
+    const cols = 2;
+    const w = size / cols;
+    const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.5);
+    const bevelLight = adjustHexLightness(desc.baseColor, 0.1);
+    ctx.fillStyle = desc.groutColor;
+    ctx.fillRect(0, 0, size, size);
+
+    for (let x = 0; x < cols; x++) {
+      const rnd = deterministicNoise(x * 53 + 7);
+      ctx.fillStyle = rnd > 0.5 ? desc.baseColor : midTone;
+      ctx.fillRect(x * w + 5, 5, w - 10, size - 10);
+
+      // Bisel suave en bordes de losa
+      ctx.strokeStyle = bevelLight;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x * w + 6, 6, w - 12, size - 12);
+
+      // Vetas naturales minerales diagonales/orgánicas dentro de cada losa
+      ctx.globalAlpha = 0.24;
+      ctx.strokeStyle = desc.groutColor;
+      ctx.lineWidth = 1.6;
+      for (let v = 0; v < 4; v++) {
+        const y0 = 24 + deterministicNoise(x * 97 + v * 13) * (size - 48);
+        const y1 = 24 + deterministicNoise(x * 71 + v * 29) * (size - 48);
+        ctx.beginPath();
+        ctx.moveTo(x * w + 10, y0);
+        ctx.bezierCurveTo(
+          x * w + w * 0.35,
+          y0 + (y1 - y0) * 0.25,
+          x * w + w * 0.65,
+          y0 + (y1 - y0) * 0.75,
+          x * w + w - 10,
+          y1
+        );
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
     }
 
-    for (let i = 0; i < 700; i++) {
-      const rx = deterministicNoise(i * 17) * size;
-      const ry = deterministicNoise(i * 41) * size;
-      ctx.globalAlpha = 0.16;
+    for (let i = 0; i < 420; i++) {
+      const rx = deterministicNoise(i * 19) * size;
+      const ry = deterministicNoise(i * 43) * size;
+      ctx.globalAlpha = 0.14;
       ctx.fillStyle = i % 3 === 0 ? adjustHexLightness(desc.baseColor, 0.14) : desc.groutColor;
       ctx.fillRect(rx, ry, 3, 2);
     }
@@ -600,7 +784,7 @@ export function createProceduralCopingTexture(
   }
 
   const tex = new THREE.CanvasTexture(canvas);
-  return configureTexture(tex, desc.tileRepeatMeters, true) as THREE.CanvasTexture;
+  return configureTexture(tex, desc.tileRepeatU, desc.tileRepeatV, true) as THREE.CanvasTexture;
 }
 
 export function createWaterBumpTexture(): THREE.CanvasTexture | null {
@@ -630,7 +814,7 @@ export function createWaterBumpTexture(): THREE.CanvasTexture | null {
   }
 
   const tex = new THREE.CanvasTexture(canvas);
-  return configureTexture(tex, 1.4, false) as THREE.CanvasTexture;
+  return configureTexture(tex, 1 / 1.4, 1 / 1.4, false) as THREE.CanvasTexture;
 }
 
 /**
@@ -660,7 +844,7 @@ export function useSafeCoatingTexture(desc: CoatingMaterialDescriptor): THREE.Te
     img.onload = () => {
       if (!active) return;
       remoteTex = new THREE.Texture(img);
-      configureTexture(remoteTex, desc.tileRepeatMeters, true);
+      configureTexture(remoteTex, desc.tileRepeatU, desc.tileRepeatV, true);
       setTexture(remoteTex);
     };
     img.onerror = () => {
@@ -679,6 +863,8 @@ export function useSafeCoatingTexture(desc: CoatingMaterialDescriptor): THREE.Te
     desc.accentColor,
     desc.groutColor,
     desc.tileRepeatMeters,
+    desc.tileRepeatU,
+    desc.tileRepeatV,
     desc.remoteUrl,
   ]);
 
@@ -708,7 +894,7 @@ export function useSafeCopingTexture(desc: CopingMaterialDescriptor): THREE.Text
     img.onload = () => {
       if (!active) return;
       remoteTex = new THREE.Texture(img);
-      configureTexture(remoteTex, desc.tileRepeatMeters, true);
+      configureTexture(remoteTex, desc.tileRepeatU, desc.tileRepeatV, true);
       setTexture(remoteTex);
     };
     img.onerror = () => {
@@ -727,6 +913,8 @@ export function useSafeCopingTexture(desc: CopingMaterialDescriptor): THREE.Text
     desc.accentColor,
     desc.groutColor,
     desc.tileRepeatMeters,
+    desc.tileRepeatU,
+    desc.tileRepeatV,
     desc.remoteUrl,
   ]);
 

@@ -20,7 +20,7 @@ import {
   Triangle,
   Zap,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import FiltrationGroupSelector from '../../components/filtration/FiltrationGroupSelector';
 import AcabadoCatalogSelector from '../../components/materials/AcabadoCatalogSelector';
@@ -46,10 +46,13 @@ import {
 } from '../../services/filtracionService';
 import { getPreciosBase } from '../../services/preciosBaseService';
 import { saveCustomQuote } from '../../services/presupuestosService';
+import { FormatoPiezaCm } from '../../features/presupuestos/types/presupuestos';
 import {
+  formatFormatoPiezaLabel,
   normalizeAcabadosCatalog,
   toPresupuestoMaterial,
 } from '../../utils/acabadosHelpers';
+import { scrollContainersToTop } from '../../utils/scrollHelpers';
 import {
   ConfiguracionGeneral,
   GrupoFiltracion,
@@ -66,6 +69,12 @@ const CustomCalculator: React.FC = () => {
   const [step, setStep] = useState(0); // 0 = Shape, 1 = Dims, etc.
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const leftPaneRef = useRef<HTMLDivElement | null>(null);
+  const rightPaneRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    scrollContainersToTop(leftPaneRef.current, rightPaneRef.current);
+  }, [step]);
 
   // Data
   const [catalogItems, setCatalogItems] = useState<UnifiedCatalogItem[]>([]);
@@ -107,6 +116,8 @@ const CustomCalculator: React.FC = () => {
     coronacion: '',
     extras: [] as string[],
   });
+  const [coatingFormat, setCoatingFormat] = useState<FormatoPiezaCm | undefined>(undefined);
+  const [copingFormat, setCopingFormat] = useState<FormatoPiezaCm | undefined>(undefined);
   const [extraSkimmers, setExtraSkimmers] = useState<number>(0);
   const [selectedSkimmerId, setSelectedSkimmerId] = useState<string>('');
   const [clientName, setClientName] = useState('');
@@ -356,10 +367,16 @@ const CustomCalculator: React.FC = () => {
 
         calidad: quality,
         costes: costs,
-        comentarios:
+        comentarios: [
+          comments,
           extraSkimmers > 0
-            ? `${comments ? `${comments} | ` : ''}Skimmers adicionales: +${extraSkimmers} (${activeSkimmerOption.nombre})`
-            : comments,
+            ? `Skimmers adicionales: +${extraSkimmers} (${activeSkimmerOption.nombre})`
+            : '',
+          coatingFormat ? `Formato recubrimiento: ${formatFormatoPiezaLabel(coatingFormat)}` : '',
+          copingFormat ? `Formato coronación: ${formatFormatoPiezaLabel(copingFormat)}` : '',
+        ]
+          .filter(Boolean)
+          .join(' | '),
         lineasDetalle:
           extraSkimmers > 0
             ? [
@@ -398,7 +415,7 @@ const CustomCalculator: React.FC = () => {
     );
 
   return (
-    <div className="h-[calc(100vh-80px)] flex flex-col">
+    <div className="h-[calc(100vh-128px)] min-h-[560px] flex flex-col rounded-xl border border-gray-200 bg-white overflow-hidden shadow-sm">
       {/* TOP BAR: Navigation & Steps */}
       <div className="bg-white border-b border-gray-200 px-6 py-3 flex justify-between items-center shrink-0">
         <div>
@@ -406,12 +423,16 @@ const CustomCalculator: React.FC = () => {
             <Calculator size={20} /> Calculadora Pro
           </h1>
         </div>
-        <div className="flex gap-1">
+        <div className="flex gap-1.5">
           {[0, 1, 2, 3, 4, 5].map(s => (
-            <div
+            <button
               key={s}
-              className={`w-8 h-1 rounded-full ${step >= s ? 'bg-cyan' : 'bg-gray-200'}`}
-            ></div>
+              type="button"
+              onClick={() => setStep(s)}
+              aria-label={`Ir al paso ${s + 1}`}
+              title={`Paso ${s + 1}`}
+              className={`w-8 h-1.5 rounded-full transition-colors cursor-pointer ${step >= s ? 'bg-cyan' : 'bg-gray-200 hover:bg-gray-300'}`}
+            />
           ))}
         </div>
         <div className="font-mono font-bold text-navy">{costs.total.toLocaleString()} €</div>
@@ -420,7 +441,10 @@ const CustomCalculator: React.FC = () => {
       {/* MAIN CONTENT: 3 PANE LAYOUT */}
       <div className="flex flex-1 overflow-hidden">
         {/* LEFT: CONFIGURATION WIZARD (Scrollable) */}
-        <div className="w-full lg:w-[380px] xl:w-[420px] shrink-0 border-r border-gray-200 bg-gray-50 overflow-y-auto p-6">
+        <div
+          ref={leftPaneRef}
+          className="w-full lg:w-[380px] xl:w-[420px] shrink-0 border-r border-gray-200 bg-gray-50 overflow-y-auto p-6"
+        >
           {/* Step 0: Shape */}
           {step === 0 && (
             <div className="animate-fadeIn">
@@ -714,9 +738,12 @@ const CustomCalculator: React.FC = () => {
                   tipo="recubrimiento"
                   items={coatings}
                   selectedId={selectedIds.recubrimiento}
-                  onSelect={item =>
-                    setSelectedIds(prev => ({ ...prev, recubrimiento: item.id }))
-                  }
+                  selectedFormato={coatingFormat}
+                  onFormatoChange={setCoatingFormat}
+                  onSelect={item => {
+                    setSelectedIds(prev => ({ ...prev, recubrimiento: item.id }));
+                    setCoatingFormat(item.formatoPiezaCm);
+                  }}
                   medida={metrics.area}
                   compact
                 />
@@ -737,9 +764,12 @@ const CustomCalculator: React.FC = () => {
                   tipo="coronacion"
                   items={copings}
                   selectedId={selectedIds.coronacion}
-                  onSelect={item =>
-                    setSelectedIds(prev => ({ ...prev, coronacion: item.id }))
-                  }
+                  selectedFormato={copingFormat}
+                  onFormatoChange={setCopingFormat}
+                  onSelect={item => {
+                    setSelectedIds(prev => ({ ...prev, coronacion: item.id }));
+                    setCopingFormat(item.formatoPiezaCm);
+                  }}
                   medida={metrics.perimeter}
                   compact
                 />
@@ -843,16 +873,23 @@ const CustomCalculator: React.FC = () => {
             textureUrl={selectedCoatingItem?.imagenUrl}
             copingUrl={selectedCopingItem?.imagenUrl}
             recubrimiento={
-              selectedCoatingItem ? toPresupuestoMaterial(selectedCoatingItem) : null
+              selectedCoatingItem
+                ? toPresupuestoMaterial(selectedCoatingItem, coatingFormat)
+                : null
             }
             coronacion={
-              selectedCopingItem ? toPresupuestoMaterial(selectedCopingItem) : null
+              selectedCopingItem
+                ? toPresupuestoMaterial(selectedCopingItem, copingFormat)
+                : null
             }
           />
         </div>
 
         {/* RIGHT: 2D BLUEPRINT & STATS */}
-        <div className="w-full lg:w-72 shrink-0 border-l border-gray-200 bg-white p-4 flex flex-col overflow-y-auto">
+        <div
+          ref={rightPaneRef}
+          className="w-full lg:w-72 shrink-0 border-l border-gray-200 bg-white p-4 flex flex-col overflow-y-auto"
+        >
           <h4 className="text-xs font-bold text-gray-400 uppercase mb-2">Plano Técnico</h4>
           <div className="border border-gray-100 rounded-lg mb-4 bg-white">
             <Pool2DBlueprint shape={shape} dims={dims} />

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getMetodosPago } from '../../../services/configuracionService';
 import { MetodoPago } from '../../../types';
+import { formatFormatoPiezaLabel } from '../../../utils/acabadosHelpers';
 import { usePresupuestos } from '../context/PresupuestosContext';
 import { CalidadPresupuesto } from '../types/presupuestos';
 import { normalizePoolDimensions } from '../utils/presupuestoAdapter';
@@ -214,6 +215,12 @@ const RevisionPresupuesto: React.FC = () => {
                       {desglose.recubrimientoIncluidoEnImpermeabilizacion
                         ? 'Incluido en sistema integral'
                         : currentPresupuesto.recubrimiento?.nombre || 'No seleccionado'}
+                      {!desglose.recubrimientoIncluidoEnImpermeabilizacion &&
+                        currentPresupuesto.recubrimiento?.formatoPiezaCm && (
+                          <span className="text-xs text-gray-500 font-normal ml-1">
+                            ({formatFormatoPiezaLabel(currentPresupuesto.recubrimiento.formatoPiezaCm)})
+                          </span>
+                        )}
                     </span>
                   </span>
                 </div>
@@ -231,7 +238,14 @@ const RevisionPresupuesto: React.FC = () => {
                         }}
                       />
                     )}
-                    <span>{currentPresupuesto.coronacion?.nombre || 'No seleccionada'}</span>
+                    <span>
+                      {currentPresupuesto.coronacion?.nombre || 'No seleccionada'}
+                      {currentPresupuesto.coronacion?.formatoPiezaCm && (
+                        <span className="text-xs text-gray-500 font-normal ml-1">
+                          ({formatFormatoPiezaLabel(currentPresupuesto.coronacion.formatoPiezaCm)})
+                        </span>
+                      )}
+                    </span>
                   </span>
                 </div>
                 <div>

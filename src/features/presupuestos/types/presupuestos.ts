@@ -74,6 +74,13 @@ export interface Cubierta {
 
 // --- NUEVOS TIPOS FASE 4 ---
 
+export interface FormatoPiezaCm {
+  largo: number;
+  ancho: number;
+  etiqueta?: string;
+  esPersonalizado?: boolean;
+}
+
 export interface Material {
   id: string;
   nombre: string;
@@ -92,6 +99,7 @@ export interface Material {
   fabricante?: string;
   serie?: string;
   urlFabricante?: string;
+  formatoPiezaCm?: FormatoPiezaCm;
 }
 
 export type TipoPlaya =

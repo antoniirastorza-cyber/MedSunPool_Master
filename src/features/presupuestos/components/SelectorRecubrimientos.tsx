@@ -116,7 +116,7 @@ const SelectorRecubrimientos: React.FC = () => {
   };
 
   const handleSelectRecubrimiento = (item: AcabadoSelectableItem) => {
-    updateRecubrimiento(toPresupuestoMaterial(item));
+    updateRecubrimiento(toPresupuestoMaterial(item, item.formatoPiezaCm));
   };
 
   const canContinue = Boolean(
@@ -357,6 +357,15 @@ const SelectorRecubrimientos: React.FC = () => {
               tipo="recubrimiento"
               items={recubrimientos}
               selectedId={selectedRecId}
+              selectedFormato={currentPresupuesto.recubrimiento?.formatoPiezaCm}
+              onFormatoChange={formato => {
+                if (currentPresupuesto.recubrimiento) {
+                  updateRecubrimiento({
+                    ...currentPresupuesto.recubrimiento,
+                    formatoPiezaCm: formato,
+                  });
+                }
+              }}
               onSelect={handleSelectRecubrimiento}
               medida={superficie}
               incluidoEnImpermeabilizacion={desglose.recubrimientoIncluidoEnImpermeabilizacion}

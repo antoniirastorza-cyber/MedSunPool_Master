@@ -7,16 +7,20 @@ import {
   RECUBRIMIENTO_FAMILIAS_META,
 } from '../../../../data/acabadosCatalogoBase';
 import {
+  formatFormatoPiezaLabel,
   groupAcabadosByFamily,
   HEX_COLOR_REGEX,
   normalizeAcabadosCatalog,
   pickPositivePrice,
+  PORCELANICO_FORMATOS_CM,
   toPresupuestoMaterial,
 } from '../../../../utils/acabadosHelpers';
 import {
+  computeTileRepeatMetrics,
   resolveCoatingMaterialDescriptor,
   resolveCopingMaterialDescriptor,
 } from '../pool3DMaterials';
+import { calcularDesglosePresupuesto } from '../presupuestoCalculator';
 
 describe('Catálogo Maestro de Acabados (59 modelos, 3 gamas) y Colores 3D', () => {
   test('contiene exactamente 59 modelos únicos (34 recubrimientos + 25 coronaciones) con 3 gamas por familia y precios válidos', () => {
@@ -149,5 +153,148 @@ describe('Catálogo Maestro de Acabados (59 modelos, 3 gamas) y Colores 3D', () 
     expect(descCaliza.pattern).toBe('piedra');
     expect(descCaliza.baseColor).toBe('#e6e2d8');
     expect(descCaliza.groutColor).toBe('#c2bcb0');
+  });
+
+  test('filtra los 8 documentos legacy genéricos aunque tengan precio saneado (45€/48€) sin contaminar las 8 familias', () => {
+    const recConLegacySaneados = [
+      ...RECUBRIMIENTOS_CATALOGO_BASE,
+      { id: 'old_rec_1', nombre: 'Gresite', material: 'recubrimiento', precio: 45, precioM2: 45, visible: true },
+      { id: 'old_rec_2', nombre: 'Liner', material: 'recubrimiento', precio: 45, precioM2: 45, visible: true },
+      { id: 'old_rec_3', nombre: 'Microcemento', material: 'recubrimiento', precio: 45, precioM2: 45, visible: true },
+      { id: 'old_rec_4', nombre: 'Porcelánico', material: 'recubrimiento', precio: 45, precioM2: 45, visible: true },
+    ];
+    const corConLegacySaneados = [
+      ...CORONACIONES_CATALOGO_BASE,
+      { id: 'old_cor_1', nombre: 'Composite', material: 'coronacion', precio: 48, precioML: 48, visible: true },
+      { id: 'old_cor_2', nombre: 'Hormigón', material: 'coronacion', precio: 48, precioML: 48, visible: true },
+      { id: 'old_cor_3', nombre: 'Madera', material: 'coronacion', precio: 48, precioML: 48, visible: true },
+      { id: 'old_cor_4', nombre: 'Piedra Natural', material: 'coronacion', precio: 48, precioML: 48, visible: true },
+    ];
+
+    const recGroups = groupAcabadosByFamily(
+      normalizeAcabadosCatalog(recConLegacySaneados, 'recubrimiento'),
+      'recubrimiento'
+    );
+    const corGroups = groupAcabadosByFamily(
+      normalizeAcabadosCatalog(corConLegacySaneados, 'coronacion'),
+      'coronacion'
+    );
+
+    expect(recGroups.map(g => [g.familia, g.items.length])).toEqual([
+      ['gresite', 9],
+      ['liner', 9],
+      ['microcemento', 8],
+      ['porcelanico', 8],
+    ]);
+    expect(corGroups.map(g => [g.familia, g.items.length])).toEqual([
+      ['composite', 6],
+      ['hormigon', 6],
+      ['madera', 6],
+      ['piedra_natural', 7],
+    ]);
+
+    const gresiteNames = recGroups.find(g => g.familia === 'gresite')?.items.map(i => i.nombre) || [];
+    expect(gresiteNames).not.toContain('Microcemento');
+    expect(gresiteNames).not.toContain('Porcelánico');
+  });
+
+  test('computeTileRepeatMetrics y descriptores 3D escalan proporcionalmente entre 20×20 cm, 30×60 cm y 60×120 cm', () => {
+    const fmt20 = PORCELANICO_FORMATOS_CM[0]; // 20x20
+    const fmt30x60 = PORCELANICO_FORMATOS_CM[1]; // 30x60 (largo=60, ancho=30)
+    const fmt60x120 = PORCELANICO_FORMATOS_CM[3]; // 60x120 (largo=120, ancho=60)
+
+    const m20 = computeTileRepeatMetrics('porcelanico', fmt20);
+    const m30x60 = computeTileRepeatMetrics('porcelanico', fmt30x60);
+    const m60x120 = computeTileRepeatMetrics('porcelanico', fmt60x120);
+
+    expect(m20.repeatU).toBeCloseTo(2.5, 4);
+    expect(m20.repeatV).toBeCloseTo(2.5, 4);
+    expect(m30x60.repeatU).toBeCloseTo(1 / 1.2, 4);
+    expect(m30x60.repeatV).toBeCloseTo(1 / 0.6, 4);
+    expect(m30x60.repeatV / m30x60.repeatU).toBeCloseTo(2, 4);
+    expect(m60x120.repeatU).toBeCloseTo(1 / 2.4, 4);
+    expect(m60x120.repeatV).toBeCloseTo(1 / 1.2, 4);
+    expect(m20.repeatU / m60x120.repeatU).toBeCloseTo(6, 4);
+
+    // Gresite 2.5x2.5 vs 5x5
+    const g25 = computeTileRepeatMetrics('gresite', { largo: 2.5, ancho: 2.5 });
+    const g50 = computeTileRepeatMetrics('gresite', { largo: 5, ancho: 5 });
+    expect(g25.repeatU / g50.repeatU).toBeCloseTo(2, 4);
+
+    // Coronación 50x33 vs 100x33
+    const c50 = computeTileRepeatMetrics('piedra', { largo: 50, ancho: 33 });
+    const c100 = computeTileRepeatMetrics('piedra', { largo: 100, ancho: 33 });
+    expect(c50.repeatU).toBeCloseTo(1.0, 4);
+    expect(c100.repeatU).toBeCloseTo(0.5, 4);
+
+    const descPorc = resolveCoatingMaterialDescriptor({
+      recubrimiento: {
+        id: 'rec_porc_arena_travertino',
+        nombre: 'Arena Travertino',
+        tipo: 'porcelanico',
+        precio: 88,
+        colorHex: '#D6C5AA',
+        formatoPiezaCm: fmt60x120,
+      },
+    });
+    expect(descPorc.tileRepeatU).toBeCloseTo(1 / 2.4, 4);
+    expect(descPorc.tileRepeatV).toBeCloseTo(1 / 1.2, 4);
+    expect(formatFormatoPiezaLabel(descPorc.formatoPiezaCm)).toBe('60×120 cm');
+
+    const descCoping = resolveCopingMaterialDescriptor({
+      coronacion: {
+        id: 'cor_pie_caliza_blanca',
+        nombre: 'Caliza Blanca',
+        tipo: 'piedra',
+        precio: 52,
+        colorHex: '#E6E2D8',
+        formatoPiezaCm: { largo: 100, ancho: 33, etiqueta: '100×33 cm' },
+      },
+    });
+    expect(descCoping.tileRepeatU).toBeCloseTo(0.5, 4);
+  });
+
+  test('calcularDesglosePresupuesto incluye el formato de pieza en lineasDetalle sin alterar totales', () => {
+    const desglose = calcularDesglosePresupuesto({
+      modo: 'piscina_completa',
+      piscina: {
+        tipo: 'personalizada',
+        forma: 'rectangular',
+        dimensiones: { largo: 8, ancho: 4, profundidadMedia: 1.5, profundidadMin: 1.2, profundidadMax: 1.8 },
+        metrosCuadrados: 68,
+        metrosLineales: 24,
+        volumen: 48,
+      },
+      obraCivil: {
+        tipoObra: 'reforma',
+        incluirExcavacion: false,
+        incluirVasoEstructura: false,
+        tipoTerreno: 'normal',
+      },
+      recubrimiento: {
+        id: 'rec_porc_arena_travertino',
+        nombre: 'Arena Travertino',
+        tipo: 'porcelanico',
+        precio: 88,
+        formatoPiezaCm: { largo: 120, ancho: 60, etiqueta: '60×120 cm' },
+      },
+      coronacion: {
+        id: 'cor_pie_caliza_blanca',
+        nombre: 'Caliza Blanca',
+        tipo: 'piedra',
+        precio: 52,
+        formatoPiezaCm: { largo: 80, ancho: 33, etiqueta: '80×33 cm' },
+      },
+      playas: [],
+      jacuzzis: [],
+      items: [],
+    });
+
+    const recLine = desglose.lineasDetalle.find(l => l.tipo === 'RECUBRIMIENTO');
+    const corLine = desglose.lineasDetalle.find(l => l.tipo === 'CORONACION');
+    expect(recLine?.descripcion).toBe('Formato pieza: 60×120 cm');
+    expect(corLine?.descripcion).toBe('Formato pieza: 80×33 cm');
+    expect(desglose.recubrimiento).toBe(5984);
+    expect(desglose.coronacion).toBe(1248);
   });
 });

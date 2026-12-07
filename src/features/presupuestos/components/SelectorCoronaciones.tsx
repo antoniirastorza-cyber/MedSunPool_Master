@@ -33,7 +33,7 @@ const SelectorCoronaciones: React.FC = () => {
   }, []);
 
   const handleSelect = (item: AcabadoSelectableItem) => {
-    updateCoronacion(toPresupuestoMaterial(item));
+    updateCoronacion(toPresupuestoMaterial(item, item.formatoPiezaCm));
   };
 
   return (
@@ -66,6 +66,15 @@ const SelectorCoronaciones: React.FC = () => {
           tipo="coronacion"
           items={items}
           selectedId={selectedId}
+          selectedFormato={currentPresupuesto.coronacion?.formatoPiezaCm}
+          onFormatoChange={formato => {
+            if (currentPresupuesto.coronacion) {
+              updateCoronacion({
+                ...currentPresupuesto.coronacion,
+                formatoPiezaCm: formato,
+              });
+            }
+          }}
           onSelect={handleSelect}
           medida={perimetro}
         />

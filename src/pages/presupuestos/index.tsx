@@ -1,9 +1,10 @@
 import { RotateCcw, Save } from 'lucide-react';
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   PresupuestosProvider,
   usePresupuestos,
 } from '../../features/presupuestos/context/PresupuestosContext';
+import { scrollContainersToTop } from '../../utils/scrollHelpers';
 
 import BifurcacionSelector from '../../features/presupuestos/components/BifurcacionSelector';
 import CalculosResumen from '../../features/presupuestos/components/CalculosResumen';
@@ -49,6 +50,12 @@ const PresupuestosFlow: React.FC = () => {
     clearDraft,
   } = usePresupuestos();
 
+  const flowRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    scrollContainersToTop(flowRef.current);
+  }, [step]);
+
   const totalSteps = activeSteps.length;
   const visibleStep = currentStepIndex + 1;
   const progressPct = totalSteps > 0 ? (visibleStep / totalSteps) * 100 : 0;
@@ -78,7 +85,7 @@ const PresupuestosFlow: React.FC = () => {
   };
 
   return (
-    <div className="py-2 pb-12">
+    <div ref={flowRef} className="py-2 pb-12">
       <div className="mb-8">
         <div className="flex flex-wrap justify-between items-center text-sm text-gray-500 mb-2 gap-2">
           <div className="flex flex-wrap items-center gap-3">

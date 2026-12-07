@@ -10,7 +10,7 @@ import {
   RECUBRIMIENTO_FAMILIAS_META,
   TexturaTipoAcabado,
 } from '../data/acabadosCatalogoBase';
-import { Material } from '../features/presupuestos/types/presupuestos';
+import { FormatoPiezaCm, Material } from '../features/presupuestos/types/presupuestos';
 
 export interface AcabadoSelectableItem {
   id: string;
@@ -30,6 +30,7 @@ export interface AcabadoSelectableItem {
   serie?: string;
   urlFabricante?: string;
   imagenUrl?: string;
+  formatoPiezaCm?: FormatoPiezaCm;
   orden: number;
 }
 
@@ -199,18 +200,142 @@ function fromBaseCatalogItem(item: AcabadoCatalogoBaseItem): AcabadoSelectableIt
     fabricante: item.fabricante,
     serie: item.serie,
     urlFabricante: item.urlFabricante,
+    formatoPiezaCm: getDefaultFormatoPieza(item.familia, item.tipo),
     orden: item.orden,
   };
 }
+
+export const PORCELANICO_FORMATOS_CM: readonly FormatoPiezaCm[] = [
+  { largo: 20, ancho: 20, etiqueta: '20×20 cm' },
+  { largo: 60, ancho: 30, etiqueta: '30×60 cm' },
+  { largo: 60, ancho: 60, etiqueta: '60×60 cm' },
+  { largo: 120, ancho: 60, etiqueta: '60×120 cm' },
+];
+
+export const GRESITE_FORMATOS_CM: readonly FormatoPiezaCm[] = [
+  { largo: 2.5, ancho: 2.5, etiqueta: '2,5×2,5 cm' },
+  { largo: 5, ancho: 5, etiqueta: '5×5 cm' },
+];
+
+export const CORONACION_FORMATOS_CM: readonly FormatoPiezaCm[] = [
+  { largo: 50, ancho: 33, etiqueta: '50×33 cm' },
+  { largo: 60, ancho: 33, etiqueta: '60×33 cm' },
+  { largo: 80, ancho: 33, etiqueta: '80×33 cm' },
+  { largo: 100, ancho: 33, etiqueta: '100×33 cm' },
+];
+
+export function getFormatosPresetsParaFamilia(
+  familia: string,
+  tipo: 'recubrimiento' | 'coronacion'
+): FormatoPiezaCm[] {
+  if (tipo === 'recubrimiento') {
+    if (familia === 'porcelanico') return [...PORCELANICO_FORMATOS_CM];
+    if (familia === 'gresite') return [...GRESITE_FORMATOS_CM];
+    return [];
+  }
+  return [...CORONACION_FORMATOS_CM];
+}
+
+export function getDefaultFormatoPieza(
+  familia: string,
+  tipo: 'recubrimiento' | 'coronacion'
+): FormatoPiezaCm | undefined {
+  if (tipo === 'recubrimiento') {
+    if (familia === 'porcelanico') return { ...PORCELANICO_FORMATOS_CM[2] }; // 60×60 cm
+    if (familia === 'gresite') return { ...GRESITE_FORMATOS_CM[0] }; // 2,5×2,5 cm
+    return undefined;
+  }
+  if (familia === 'composite' || familia === 'madera') {
+    return { ...CORONACION_FORMATOS_CM[3] }; // 100×33 cm
+  }
+  return { ...CORONACION_FORMATOS_CM[1] }; // 60×33 cm
+}
+
+export function formatFormatoPiezaLabel(formato?: FormatoPiezaCm | null): string {
+  if (!formato) return '';
+  if (formato.etiqueta && !formato.esPersonalizado) return formato.etiqueta;
+  const fmtNum = (n: number) =>
+    Number.isInteger(n) ? String(n) : String(n).replace('.', ',');
+  const a = Number(formato.ancho) || 0;
+  const l = Number(formato.largo) || 0;
+  if (a <= 0 || l <= 0) return '';
+  return a <= l ? `${fmtNum(a)}×${fmtNum(l)} cm` : `${fmtNum(l)}×${fmtNum(a)} cm`;
+}
+
+const GENERIC_LEGACY_NAMES = new Set([
+  '',
+  'sin nombre',
+  'gresite',
+  'liner',
+  'lamina armada',
+  'liner / lamina armada',
+  'microcemento',
+  'porcelanico',
+  'composite',
+  'hormigon',
+  'madera',
+  'piedra',
+  'piedra natural',
+  'recubrimiento',
+  'recubrimientos',
+  'coronacion',
+  'coronaciones',
+]);
 
 const BASE_ITEMS_BY_ID = new Map<string, AcabadoCatalogoBaseItem>(
   [...RECUBRIMIENTOS_CATALOGO_BASE, ...CORONACIONES_CATALOGO_BASE].map(item => [item.id, item])
 );
 
 /**
+ * Detecta los documentos genéricos legacy (sin colorHex real ni modelo específico)
+ * para filtrarlos sin borrar documentos de Firestore ni ocultar acabados reales creados en Admin.
+ */
+export function isGenericLegacyPlaceholder(
+  raw: any,
+  tipo: 'recubrimiento' | 'coronacion'
+): boolean {
+  if (!raw) return true;
+  const id = String(raw.id || '').trim();
+  if (id && BASE_ITEMS_BY_ID.has(id)) return false;
+  if (isValidHexColor(raw.colorHex)) return false;
+
+  const rawPrice = pickPositivePrice(
+    tipo === 'recubrimiento' ? raw.precioM2 : raw.precioML,
+    raw.precio,
+    raw.precioBase,
+    raw.precio_base,
+    raw.price
+  );
+  if (rawPrice <= 0 || rawPrice === 10) return true;
+
+  const normName = stripAccents(String(raw.nombre || raw.name || ''));
+  if (GENERIC_LEGACY_NAMES.has(normName)) return true;
+
+  const hasImage =
+    (Array.isArray(raw.imagenes) && raw.imagenes.some((img: any) => Boolean(img?.url))) ||
+    Boolean(raw.imagenUrl || raw.image || raw.imagen);
+  const hasBrandMeta = Boolean(raw.fabricante || raw.serie);
+
+  return !hasImage && !hasBrandMeta;
+}
+
+const pickNonGenericFamilySource = (raw: any): string | undefined => {
+  const candidates = [raw.familia, raw.material, raw.tipo, raw.nombre];
+  for (const c of candidates) {
+    if (typeof c !== 'string') continue;
+    const norm = stripAccents(c);
+    if (!norm || norm === 'recubrimiento' || norm === 'recubrimientos' || norm === 'coronacion' || norm === 'coronaciones') {
+      continue;
+    }
+    return c;
+  }
+  return raw.nombre;
+};
+
+/**
  * Normaliza los acabados desde Firestore (o usa el catálogo base cuando faltan familias/modelos),
- * descartando entradas legacy de relleno (precio <= 0 o 10 € sin colorHex real) cuando ya existen
- * acabados reales en esa familia.
+ * descartando entradas legacy genéricas/de relleno sin borrar nada en Firestore y preservando
+ * cualquier acabado real creado manualmente en Admin.
  */
 export function normalizeAcabadosCatalog(
   rawItems: any[],
@@ -227,9 +352,13 @@ export function normalizeAcabadosCatalog(
     const isVisible = raw.visible !== false && raw.activo !== false && raw.active !== false;
     if (!isVisible) continue;
 
+    if (isGenericLegacyPlaceholder(raw, tipo)) {
+      continue;
+    }
+
     const id = String(raw.id || '').trim();
     const baseRef = id ? BASE_ITEMS_BY_ID.get(id) : undefined;
-    const familiaRaw = raw.familia || raw.material || raw.tipo || baseRef?.familia || raw.nombre;
+    const familiaRaw = baseRef?.familia || pickNonGenericFamilySource(raw);
     const familia = normalizeFamiliaKey(familiaRaw, tipo);
     const gama = normalizeGama(raw.gama || raw.categoria || raw.calidad || baseRef?.gama);
 
@@ -240,15 +369,6 @@ export function normalizeAcabadosCatalog(
       raw.precio_base,
       raw.price
     );
-
-    const hasOwnColor = isValidHexColor(raw.colorHex);
-    const isLegacyZeroOrPlaceholder =
-      !baseRef && !hasOwnColor && (rawPrice <= 0 || rawPrice === 10);
-
-    if (isLegacyZeroOrPlaceholder) {
-      // Omitimos plantillas legacy rotas (0.00 € o 10.00 € de relleno sin color real)
-      continue;
-    }
 
     const precio =
       rawPrice > 0
@@ -298,6 +418,7 @@ export function normalizeAcabadosCatalog(
       serie: raw.serie || baseRef?.serie,
       urlFabricante: raw.urlFabricante || baseRef?.urlFabricante,
       imagenUrl: imagenUrl || undefined,
+      formatoPiezaCm: raw.formatoPiezaCm || getDefaultFormatoPieza(familia, tipo),
       orden:
         typeof raw.ordenVisualizacion === 'number'
           ? raw.ordenVisualizacion
@@ -392,7 +513,10 @@ export function groupAcabadosByFamily(
   return groups;
 }
 
-export function toPresupuestoMaterial(item: AcabadoSelectableItem): Material {
+export function toPresupuestoMaterial(
+  item: AcabadoSelectableItem,
+  formatoOverride?: FormatoPiezaCm
+): Material {
   return {
     id: item.id,
     nombre: item.nombre,
@@ -411,5 +535,6 @@ export function toPresupuestoMaterial(item: AcabadoSelectableItem): Material {
     fabricante: item.fabricante,
     serie: item.serie,
     urlFabricante: item.urlFabricante,
+    formatoPiezaCm: formatoOverride ?? item.formatoPiezaCm,
   };
 }

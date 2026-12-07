@@ -4,6 +4,7 @@ import {
   LineaDetalleTipo,
   PrecioBaseVaso,
 } from '../../../types';
+import { formatFormatoPiezaLabel } from '../../../utils/acabadosHelpers';
 import {
   AnalisisTerreno,
   CalidadPresupuesto,
@@ -247,6 +248,7 @@ export const calcularDesglosePresupuesto = (
     // 1D. Recubrimiento (Regla anti-doble-conteo: si la impermeabilización ya es acabado integral, no se duplica)
     if (presupuesto.recubrimiento && !recubrimientoIncluidoEnImpermeabilizacion) {
       const precioM2 = Number(presupuesto.recubrimiento.precio || 0);
+      const recFormatoLabel = formatFormatoPiezaLabel(presupuesto.recubrimiento.formatoPiezaCm);
       recubrimiento = round2(superficieVaso * precioM2);
       lineasDetalle.push({
         concepto: `Recubrimiento: ${presupuesto.recubrimiento.nombre}`,
@@ -256,11 +258,13 @@ export const calcularDesglosePresupuesto = (
         base: superficieVaso,
         precioUnitario: round2(precioM2),
         subtotal: recubrimiento,
+        ...(recFormatoLabel ? { descripcion: `Formato pieza: ${recFormatoLabel}` } : {}),
       });
     }
 
     if (presupuesto.coronacion) {
       const precioML = Number(presupuesto.coronacion.precio || 0);
+      const corFormatoLabel = formatFormatoPiezaLabel(presupuesto.coronacion.formatoPiezaCm);
       coronacion = round2(perimetro * precioML);
       lineasDetalle.push({
         concepto: `Coronación: ${presupuesto.coronacion.nombre}`,
@@ -270,6 +274,7 @@ export const calcularDesglosePresupuesto = (
         base: perimetro,
         precioUnitario: round2(precioML),
         subtotal: coronacion,
+        ...(corFormatoLabel ? { descripcion: `Formato pieza: ${corFormatoLabel}` } : {}),
       });
     }
   }

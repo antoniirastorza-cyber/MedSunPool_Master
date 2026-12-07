@@ -22,6 +22,7 @@ import {
   useSafeCoatingTexture,
   useSafeCopingTexture,
 } from '../../features/presupuestos/utils/pool3DMaterials';
+import { formatFormatoPiezaLabel } from '../../utils/acabadosHelpers';
 import Pool3DStairs from './Pool3DStairs';
 
 export type PoolCameraPreset = 'perspectiva' | 'planta' | 'perfil';
@@ -455,14 +456,16 @@ const Pool3DUnifiedViewer: React.FC<Pool3DUnifiedViewerProps> = ({
     const geoms = buildPool3DGeometries(shape, dims);
     const coating = resolveCoatingMaterialDescriptor({ recubrimiento, impermeabilizacion, textureUrl });
     const coping = resolveCopingMaterialDescriptor({ coronacion, copingUrl });
+    const coatingFmt = formatFormatoPiezaLabel(coating.formatoPiezaCm);
+    const copingFmt = formatFormatoPiezaLabel(coping.formatoPiezaCm);
     const res = {
       largo: Number(geoms.contourData.bounds.width.toFixed(2)),
       ancho: Number(geoms.contourData.bounds.height.toFixed(2)),
       profMin: geoms.dims.profMin,
       profMax: geoms.dims.profMax,
       shapeName: geoms.contourData.shapeName,
-      coatingLabel: coating.label,
-      copingLabel: coping.label,
+      coatingLabel: coatingFmt ? `${coating.label} (${coatingFmt})` : coating.label,
+      copingLabel: copingFmt ? `${coping.label} (${copingFmt})` : coping.label,
       coatingColor: coating.baseColor,
       copingColor: coping.baseColor,
       waterColor: coating.waterTint,
