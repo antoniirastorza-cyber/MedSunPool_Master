@@ -8,6 +8,7 @@ import {
   AnalisisTerreno,
   CalidadPresupuesto,
   ComponentePresupuesto,
+  ConfiguracionHidraulica,
   Cubierta,
   DescuentoPresupuesto,
   Escalera,
@@ -60,6 +61,7 @@ interface PresupuestosContextType {
   updateCubierta: (cubierta: Cubierta) => void;
   updateRecubrimiento: (material: Material) => void;
   updateCoronacion: (material: Material) => void;
+  updateHidraulica: (hidraulica: ConfiguracionHidraulica) => void;
 
   addPlaya: (playa: Playa) => void;
   removePlaya: (index: number) => void;
@@ -267,6 +269,8 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
     setRawPresupuesto(prev => ({ ...prev, recubrimiento, fechaActualizacion: new Date() }));
   const updateCoronacion = (coronacion: Material) =>
     setRawPresupuesto(prev => ({ ...prev, coronacion, fechaActualizacion: new Date() }));
+  const updateHidraulica = (hidraulica: ConfiguracionHidraulica) =>
+    setRawPresupuesto(prev => ({ ...prev, hidraulica, fechaActualizacion: new Date() }));
 
   const addPlaya = (playa: Playa) =>
     setRawPresupuesto(prev => ({
@@ -405,6 +409,7 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
         recubrimiento: desglose.recubrimiento,
         coronacion: desglose.coronacion,
         filtracion: desglose.filtracion,
+        hidraulica: desglose.hidraulica,
         escaleras: desglose.escaleras,
         climatizacion: desglose.climatizacion,
         iluminacion: desglose.iluminacion,
@@ -534,6 +539,7 @@ export const PresupuestosProvider: React.FC<PresupuestosProviderProps> = ({ chil
         updateCubierta,
         updateRecubrimiento,
         updateCoronacion,
+        updateHidraulica,
         addPlaya,
         removePlaya,
         addJacuzzi,

@@ -10,7 +10,7 @@ import {
 import { usePresupuestos } from '../context/PresupuestosContext';
 
 const SelectorCoronaciones: React.FC = () => {
-  const { currentPresupuesto, updateCoronacion, nextStep, prevStep } = usePresupuestos();
+  const { currentPresupuesto, desglose, updateCoronacion, nextStep, prevStep } = usePresupuestos();
   const selectedId = currentPresupuesto.coronacion?.id;
   const perimetro = currentPresupuesto.piscina?.metrosLineales || 0;
 
@@ -33,7 +33,14 @@ const SelectorCoronaciones: React.FC = () => {
   }, []);
 
   const handleSelect = (item: AcabadoSelectableItem) => {
-    updateCoronacion(toPresupuestoMaterial(item, item.formatoPiezaCm));
+    updateCoronacion(
+      toPresupuestoMaterial(
+        item,
+        item.formatoPiezaCm,
+        item.disposicionCoronacion,
+        item.perfilCoronacion
+      )
+    );
   };
 
   return (
@@ -52,6 +59,7 @@ const SelectorCoronaciones: React.FC = () => {
             impermeabilizacion={currentPresupuesto.impermeabilizacion}
             coronacion={currentPresupuesto.coronacion}
             escalera={currentPresupuesto.escalera}
+            hidraulica={desglose.hidraulicaCalculo}
             compact
           />
         </div>
@@ -67,11 +75,29 @@ const SelectorCoronaciones: React.FC = () => {
           items={items}
           selectedId={selectedId}
           selectedFormato={currentPresupuesto.coronacion?.formatoPiezaCm}
+          selectedDisposicion={currentPresupuesto.coronacion?.disposicionCoronacion}
+          selectedPerfil={currentPresupuesto.coronacion?.perfilCoronacion}
           onFormatoChange={formato => {
             if (currentPresupuesto.coronacion) {
               updateCoronacion({
                 ...currentPresupuesto.coronacion,
                 formatoPiezaCm: formato,
+              });
+            }
+          }}
+          onDisposicionChange={disposicion => {
+            if (currentPresupuesto.coronacion) {
+              updateCoronacion({
+                ...currentPresupuesto.coronacion,
+                disposicionCoronacion: disposicion,
+              });
+            }
+          }}
+          onPerfilChange={perfil => {
+            if (currentPresupuesto.coronacion) {
+              updateCoronacion({
+                ...currentPresupuesto.coronacion,
+                perfilCoronacion: perfil,
               });
             }
           }}

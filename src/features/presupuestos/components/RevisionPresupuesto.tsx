@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { getMetodosPago } from '../../../services/configuracionService';
 import { MetodoPago } from '../../../types';
-import { formatFormatoPiezaLabel } from '../../../utils/acabadosHelpers';
+import {
+  formatFormatoPiezaLabel,
+  getDisposicionCoronacionLabel,
+  getPerfilCoronacionLabel,
+} from '../../../utils/acabadosHelpers';
 import { usePresupuestos } from '../context/PresupuestosContext';
 import { CalidadPresupuesto } from '../types/presupuestos';
 import { normalizePoolDimensions } from '../utils/presupuestoAdapter';
@@ -240,9 +244,29 @@ const RevisionPresupuesto: React.FC = () => {
                     )}
                     <span>
                       {currentPresupuesto.coronacion?.nombre || 'No seleccionada'}
-                      {currentPresupuesto.coronacion?.formatoPiezaCm && (
+                      {(currentPresupuesto.coronacion?.formatoPiezaCm ||
+                        currentPresupuesto.coronacion?.disposicionCoronacion ||
+                        currentPresupuesto.coronacion?.perfilCoronacion) && (
                         <span className="text-xs text-gray-500 font-normal ml-1">
-                          ({formatFormatoPiezaLabel(currentPresupuesto.coronacion.formatoPiezaCm)})
+                          (
+                          {[
+                            currentPresupuesto.coronacion?.formatoPiezaCm
+                              ? formatFormatoPiezaLabel(currentPresupuesto.coronacion.formatoPiezaCm)
+                              : '',
+                            currentPresupuesto.coronacion?.disposicionCoronacion
+                              ? getDisposicionCoronacionLabel(
+                                  currentPresupuesto.coronacion.disposicionCoronacion
+                                )
+                              : '',
+                            currentPresupuesto.coronacion?.perfilCoronacion
+                              ? getPerfilCoronacionLabel(
+                                  currentPresupuesto.coronacion.perfilCoronacion
+                                )
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                          )
                         </span>
                       )}
                     </span>
@@ -260,6 +284,22 @@ const RevisionPresupuesto: React.FC = () => {
                     {cubierta?.nombre || cubierta?.tipo || 'Sin cubierta'}
                   </span>
                 </div>
+                {desglose.hidraulicaCalculo && (
+                  <div className="sm:col-span-2 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                    <span className="text-gray-500 block text-xs">
+                      Esquema Hidráulico y Acometida a Caseta
+                    </span>
+                    <span className="font-semibold text-gray-800 text-xs sm:text-sm">
+                      Caseta a {desglose.hidraulicaCalculo.distanciaCasetaM} m · Tubería PVC Ø
+                      {desglose.hidraulicaCalculo.diametroAspiracionMm} mm aspiración / Ø
+                      {desglose.hidraulicaCalculo.diametroImpulsionMm} mm impulsión (
+                      {desglose.hidraulicaCalculo.metrosTotalesM} m totales) ·{' '}
+                      {desglose.hidraulicaCalculo.numSkimmers} skimmers ·{' '}
+                      {desglose.hidraulicaCalculo.numImpulsores} impulsores ·{' '}
+                      {desglose.hidraulicaCalculo.numSumideros} sumidero(s)
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Gama de calidad */}

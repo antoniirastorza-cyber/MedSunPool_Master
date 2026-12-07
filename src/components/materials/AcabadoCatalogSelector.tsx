@@ -1,11 +1,18 @@
-import { Check, Droplets, ExternalLink, Maximize2 } from 'lucide-react';
+import { Check, Droplets, ExternalLink, Grid2X2, Maximize2 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { GAMAS_ACABADOS_ORDER, GamaAcabado } from '../../data/acabadosCatalogoBase';
-import { FormatoPiezaCm } from '../../features/presupuestos/types/presupuestos';
+import {
+  DisposicionCoronacion,
+  FormatoPiezaCm,
+  PerfilCoronacion,
+} from '../../features/presupuestos/types/presupuestos';
 import {
   AcabadoFamilyGroup,
   AcabadoSelectableItem,
+  DISPOSICIONES_CORONACION,
+  PERFILES_CORONACION,
   formatFormatoPiezaLabel,
+  getDefaultDisposicionCoronacion,
   getDefaultFormatoPieza,
   getFormatosPresetsParaFamilia,
   groupAcabadosByFamily,
@@ -16,8 +23,12 @@ interface AcabadoCatalogSelectorProps {
   items: AcabadoSelectableItem[];
   selectedId?: string;
   selectedFormato?: FormatoPiezaCm;
+  selectedDisposicion?: DisposicionCoronacion;
+  selectedPerfil?: PerfilCoronacion;
   onSelect: (item: AcabadoSelectableItem) => void;
   onFormatoChange?: (formato: FormatoPiezaCm | undefined) => void;
+  onDisposicionChange?: (disposicion: DisposicionCoronacion) => void;
+  onPerfilChange?: (perfil: PerfilCoronacion) => void;
   medida?: number;
   incluidoEnImpermeabilizacion?: boolean;
   compact?: boolean;
@@ -104,8 +115,12 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
   items,
   selectedId,
   selectedFormato,
+  selectedDisposicion,
+  selectedPerfil,
   onSelect,
   onFormatoChange,
+  onDisposicionChange,
+  onPerfilChange,
   medida = 0,
   incluidoEnImpermeabilizacion = false,
   compact = false,
@@ -177,10 +192,56 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
     return currentGroup ? getDefaultFormatoPieza(currentGroup.familia, tipo) : undefined;
   }, [formatPresets.length, selectedFormato, currentGroup, tipo]);
 
+  const activeDisposicion: DisposicionCoronacion | undefined = useMemo(() => {
+    if (tipo !== 'coronacion') return undefined;
+    return (
+      selectedDisposicion ||
+      (currentGroup ? getDefaultDisposicionCoronacion(currentGroup.familia) : 'losas_rectangulares')
+    );
+  }, [tipo, selectedDisposicion, currentGroup]);
+
+  const activePerfil: PerfilCoronacion | undefined = useMemo(() => {
+    if (tipo !== 'coronacion') return undefined;
+    return selectedPerfil || 'recto';
+  }, [tipo, selectedPerfil]);
+
   const applyFormat = (nextFormat: FormatoPiezaCm | undefined) => {
     onFormatoChange?.(nextFormat);
     if (selectedItem && currentGroup && selectedItem.familia === currentGroup.familia) {
-      onSelect({ ...selectedItem, formatoPiezaCm: nextFormat });
+      onSelect({
+        ...selectedItem,
+        formatoPiezaCm: nextFormat,
+        ...(tipo === 'coronacion'
+          ? {
+              disposicionCoronacion: activeDisposicion,
+              perfilCoronacion: activePerfil,
+            }
+          : {}),
+      });
+    }
+  };
+
+  const applyDisposicion = (nextDisp: DisposicionCoronacion) => {
+    onDisposicionChange?.(nextDisp);
+    if (selectedItem && currentGroup && selectedItem.familia === currentGroup.familia) {
+      onSelect({
+        ...selectedItem,
+        formatoPiezaCm: activeFormato,
+        disposicionCoronacion: nextDisp,
+        perfilCoronacion: activePerfil,
+      });
+    }
+  };
+
+  const applyPerfil = (nextPerfil: PerfilCoronacion) => {
+    onPerfilChange?.(nextPerfil);
+    if (selectedItem && currentGroup && selectedItem.familia === currentGroup.familia) {
+      onSelect({
+        ...selectedItem,
+        formatoPiezaCm: activeFormato,
+        disposicionCoronacion: activeDisposicion,
+        perfilCoronacion: nextPerfil,
+      });
     }
   };
 
@@ -200,11 +261,22 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
           ? selectedFormato
           : getDefaultFormatoPieza(group.familia, tipo)
         : undefined;
+    const nextDisp =
+      tipo === 'coronacion' ? getDefaultDisposicionCoronacion(group.familia) : undefined;
+    const nextPerfil = tipo === 'coronacion' ? activePerfil || 'recto' : undefined;
 
     prevSelectedIdRef.current = targetModel.id;
     lastSelectedByFamiliaRef.current[group.familia] = targetModel.id;
     onFormatoChange?.(nextFormat);
-    onSelect({ ...targetModel, formatoPiezaCm: nextFormat });
+    if (nextDisp) onDisposicionChange?.(nextDisp);
+    if (nextPerfil) onPerfilChange?.(nextPerfil);
+    onSelect({
+      ...targetModel,
+      formatoPiezaCm: nextFormat,
+      ...(tipo === 'coronacion'
+        ? { disposicionCoronacion: nextDisp, perfilCoronacion: nextPerfil }
+        : {}),
+    });
   };
 
   const handleSelectModel = (item: AcabadoSelectableItem) => {
@@ -218,9 +290,22 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
           ? selectedFormato
           : getDefaultFormatoPieza(item.familia, tipo)
         : undefined;
+    const effectiveDisp =
+      tipo === 'coronacion'
+        ? activeDisposicion || getDefaultDisposicionCoronacion(item.familia)
+        : undefined;
+    const effectivePerfil = tipo === 'coronacion' ? activePerfil || 'recto' : undefined;
 
     onFormatoChange?.(effectiveFormat);
-    onSelect({ ...item, formatoPiezaCm: effectiveFormat });
+    if (effectiveDisp) onDisposicionChange?.(effectiveDisp);
+    if (effectivePerfil) onPerfilChange?.(effectivePerfil);
+    onSelect({
+      ...item,
+      formatoPiezaCm: effectiveFormat,
+      ...(tipo === 'coronacion'
+        ? { disposicionCoronacion: effectiveDisp, perfilCoronacion: effectivePerfil }
+        : {}),
+    });
   };
 
   const handleCustomDimensionChange = (nextLargoStr: string, nextAnchoStr: string) => {
@@ -430,6 +515,56 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
                       className="w-16 px-1.5 py-1 border border-slate-300 rounded text-xs font-mono bg-white"
                     />
                   </label>
+                </div>
+              )}
+
+              {tipo === 'coronacion' && (
+                <div className="pt-2 mt-1 border-t border-slate-200/70 space-y-2">
+                  <div>
+                    <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5 mb-1.5">
+                      <Grid2X2 size={12} className="text-cyan" />
+                      Disposición del borde
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {DISPOSICIONES_CORONACION.map(disp => (
+                        <button
+                          key={disp.id}
+                          type="button"
+                          onClick={() => applyDisposicion(disp.id)}
+                          title={disp.descripcion}
+                          className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                            activeDisposicion === disp.id
+                              ? 'bg-navy text-white border-navy'
+                              : 'bg-white text-slate-700 border-slate-200 hover:border-cyan'
+                          }`}
+                        >
+                          {disp.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="text-[11px] font-bold text-slate-700 block mb-1.5">
+                      Perfil del canto interior
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {PERFILES_CORONACION.map(perf => (
+                        <button
+                          key={perf.id}
+                          type="button"
+                          onClick={() => applyPerfil(perf.id)}
+                          className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                            activePerfil === perf.id
+                              ? 'bg-cyan text-white border-cyan'
+                              : 'bg-white text-slate-700 border-slate-200 hover:border-cyan'
+                          }`}
+                        >
+                          {perf.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>

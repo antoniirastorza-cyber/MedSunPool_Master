@@ -17,7 +17,7 @@ const Modelo3D: React.FC<Modelo3DProps> = ({
   compact = false,
   hidePreviewToast = false,
 }) => {
-  const { currentPresupuesto, setCaptura3dUrl } = usePresupuestos();
+  const { currentPresupuesto, desglose, setCaptura3dUrl } = usePresupuestos();
   const [lastCapture, setLastCapture] = useState<string | null>(null);
 
   const piscina = currentPresupuesto.piscina;
@@ -46,6 +46,7 @@ const Modelo3D: React.FC<Modelo3DProps> = ({
           impermeabilizacion={currentPresupuesto.impermeabilizacion}
           coronacion={currentPresupuesto.coronacion}
           escalera={currentPresupuesto.escalera}
+          hidraulica={desglose.hidraulicaCalculo}
           compact={compact}
           captureBridgeRef={captureBridgeRef}
           onCapture={handleCapture}

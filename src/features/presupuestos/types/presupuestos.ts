@@ -81,6 +81,66 @@ export interface FormatoPiezaCm {
   esPersonalizado?: boolean;
 }
 
+export type DisposicionCoronacion =
+  | 'losas_rectangulares'
+  | 'losas_rompejuntas'
+  | 'lamas_longitudinales'
+  | 'lamas_transversales';
+
+export type PerfilCoronacion = 'recto' | 'media_cana' | 'biselado';
+
+export type LadoCaseta =
+  | 'extremo_profundo'
+  | 'extremo_somero'
+  | 'lateral_izquierdo'
+  | 'lateral_derecho';
+
+export interface ConfiguracionHidraulica {
+  distanciaCasetaM: number;
+  ladoCaseta: LadoCaseta;
+  incluirHidraulicaEnPresupuesto: boolean;
+}
+
+export interface ComponenteHidraulico {
+  id: string;
+  concepto: string;
+  categoria: 'tuberia' | 'valvulas' | 'accesorios' | 'adhesivo';
+  cantidad: number;
+  unidad: string;
+  precioUnitario: number;
+  subtotal: number;
+  diametroMm?: 50 | 63;
+}
+
+export interface HidraulicaCalculo {
+  distanciaCasetaM: number;
+  ladoCaseta: LadoCaseta;
+  incluirHidraulicaEnPresupuesto: boolean;
+  volumenM3: number;
+  superficieEspejoM2: number;
+  perimetroM: number;
+  caudalDisenoM3h: number;
+  numSkimmers: number;
+  skimmersRecomendados: number;
+  avisoSkimmers?: string;
+  numImpulsores: number;
+  numSumideros: number;
+  numTomasLimpiafondos: number;
+  diametroAspiracionMm: 50 | 63;
+  diametroImpulsionMm: 50 | 63;
+  diametroDesagueMm: 50 | 63;
+  velocidadAspiracionMs: number;
+  velocidadImpulsionMs: number;
+  justificacionDiametro: string;
+  metrosPerimetralM: number;
+  metrosZanjaCasetaM: number;
+  metrosPvc50M: number;
+  metrosPvc63M: number;
+  metrosTotalesM: number;
+  componentes: ComponenteHidraulico[];
+  costeTotal: number;
+}
+
 export interface Material {
   id: string;
   nombre: string;
@@ -100,6 +160,8 @@ export interface Material {
   serie?: string;
   urlFabricante?: string;
   formatoPiezaCm?: FormatoPiezaCm;
+  disposicionCoronacion?: DisposicionCoronacion;
+  perfilCoronacion?: PerfilCoronacion;
 }
 
 export type TipoPlaya =
@@ -236,6 +298,8 @@ export interface PresupuestoDesglose {
   recubrimientoIncluidoEnImpermeabilizacion: boolean;
   coronacion: number;
   filtracion: number;
+  hidraulica: number;
+  hidraulicaCalculo?: HidraulicaCalculo;
   escaleras: number;
   climatizacion: number;
   iluminacion: number;
@@ -277,6 +341,7 @@ export interface Presupuesto {
   piscina?: Piscina;
   obraCivil?: ObraCivilConfig;
   impermeabilizacion?: ImpermeabilizacionSeleccion;
+  hidraulica?: ConfiguracionHidraulica;
   escalera?: Escalera;
   cubierta?: Cubierta;
 
@@ -307,6 +372,7 @@ export interface Presupuesto {
     recubrimiento: number;
     coronacion: number;
     filtracion: number;
+    hidraulica?: number;
     escaleras: number;
     climatizacion: number;
     iluminacion: number;

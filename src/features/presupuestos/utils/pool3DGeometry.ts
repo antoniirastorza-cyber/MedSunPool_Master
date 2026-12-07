@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PoolDimensions, PoolShapeType } from '../components/scene/types';
+import { PerfilCoronacion } from '../types/presupuestos';
 
 export interface SanitizedPoolDims3D {
   largo: number;
@@ -690,81 +691,207 @@ function buildPerimeterWallsGeometry(
 
 export function buildHollowCopingGeometry(
   contourData: CenteredPoolContour,
-  copingWidth = 0.35
+  copingWidth = 0.36,
+  perfil: PerfilCoronacion = 'recto'
 ): THREE.BufferGeometry {
-  const outerContour = offsetContour2D(contourData.contour, copingWidth);
-  const outerShape = shapeFromContour(outerContour);
-  outerShape.holes.push(contourData.shape);
+  const safeWidth = Math.min(0.7, Math.max(0.2, Number(copingWidth) || 0.36));
+  const innerContour = contourData.contour;
+  const outerContour = offsetContour2D(innerContour, safeWidth);
+  const n = Math.min(innerContour.length, outerContour.length);
 
-  const geo = new THREE.ExtrudeGeometry(outerShape, {
-    depth: 0.05,
-    bevelEnabled: true,
-    bevelThickness: 0.01,
-    bevelSize: 0.01,
-    bevelSegments: 2,
-    curveSegments: 1,
-  });
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
 
-  // Rotar exactamente igual que (x2d, y2d) -> (X=x2d, Y=height, Z=-y2d)
-  geo.rotateX(-Math.PI / 2);
+  const pushQuad = (
+    p0: [number, number, number],
+    p1: [number, number, number],
+    p2: [number, number, number],
+    p3: [number, number, number],
+    uv0: [number, number],
+    uv1: [number, number],
+    uv2: [number, number],
+    uv3: [number, number]
+  ) => {
+    const base = positions.length / 3;
+    positions.push(...p0, ...p1, ...p2, ...p3);
+    uvs.push(...uv0, ...uv1, ...uv2, ...uv3);
+    indices.push(base, base + 1, base + 2);
+    indices.push(base, base + 2, base + 3);
+  };
 
-  // Recalcular UVs perimetrales reales en metros:
-  // u = distancia a lo largo del contorno (m), v = distancia radial desde el borde interior (m)
-  // Esto alinea juntas transversales de piedra/hormigón y lamas longitudinales de composite/madera.
-  const contour = contourData.contour;
-  const segments: { ax: number; ay: number; dx: number; dy: number; lenSq: number; len: number; uStart: number }[] = [];
-  let uTotal = 0;
-  for (let i = 0; i < contour.length; i++) {
-    const a = contour[i];
-    const b = contour[(i + 1) % contour.length];
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const lenSq = dx * dx + dy * dy;
-    const len = Math.sqrt(lenSq);
-    if (lenSq > 1e-10) {
-      segments.push({ ax: a.x, ay: a.y, dx, dy, lenSq, len, uStart: uTotal });
-      uTotal += len;
+  const lerpPt = (a: THREE.Vector2, b: THREE.Vector2, t: number): [number, number] => [
+    a.x + (b.x - a.x) * t,
+    a.y + (b.y - a.y) * t,
+  ];
+
+  const topY = 0.055;
+  const bottomY = 0.0;
+  let uAccum = 0;
+
+  for (let i = 0; i < n; i++) {
+    const I0 = innerContour[i];
+    const I1 = innerContour[(i + 1) % n];
+    const O0 = outerContour[i];
+    const O1 = outerContour[(i + 1) % n];
+
+    const dx = I1.x - I0.x;
+    const dy = I1.y - I0.y;
+    const segLen = Math.hypot(dx, dy);
+    if (segLen < 1e-5) continue;
+
+    const dirX = dx / segLen;
+    const dirY = dy / segLen;
+
+    const uI0 = uAccum;
+    const uI1 = uAccum + segLen;
+
+    // Proyección ortogonal de O0 y O1 sobre la dirección del tramo:
+    // mantiene todas las juntas transversales (u = const) estrictamente perpendiculares al borde
+    // sin líneas diagonales en las esquinas.
+    const rawUO0 = uAccum + (O0.x - I0.x) * dirX + (O0.y - I0.y) * dirY;
+    const rawUO1 = uAccum + (O1.x - I0.x) * dirX + (O1.y - I0.y) * dirY;
+    const validMono = rawUO1 > rawUO0 + 0.02;
+    const uO0 = validMono ? rawUO0 : uI0;
+    const uO1 = validMono ? rawUO1 : uI1;
+
+    const uTopAtV = (t: number): [number, number] => [
+      uI0 + (uO0 - uI0) * t,
+      uI1 + (uO1 - uI1) * t,
+    ];
+
+    if (perfil === 'biselado') {
+      const bevelT = Math.min(0.14, 0.02 / safeWidth);
+      const bevelY = topY - 0.018;
+      const [b0x, b0y] = lerpPt(I0, O0, bevelT);
+      const [b1x, b1y] = lerpPt(I1, O1, bevelT);
+      const [uB0, uB1] = uTopAtV(bevelT);
+
+      // Canto interior vertical inferior -> chaflán 45°
+      pushQuad(
+        [I0.x, bevelY, -I0.y],
+        [I1.x, bevelY, -I1.y],
+        [I1.x, bottomY, -I1.y],
+        [I0.x, bottomY, -I0.y],
+        [uI0, 0],
+        [uI1, 0],
+        [uI1, 0.05],
+        [uI0, 0.05]
+      );
+      pushQuad(
+        [I0.x, bevelY, -I0.y],
+        [b0x, topY, -b0y],
+        [b1x, topY, -b1y],
+        [I1.x, bevelY, -I1.y],
+        [uI0, 0],
+        [uB0, bevelT],
+        [uB1, bevelT],
+        [uI1, 0]
+      );
+      // Cara superior desde fin de chaflán hasta borde exterior
+      pushQuad(
+        [b0x, topY, -b0y],
+        [O0.x, topY, -O0.y],
+        [O1.x, topY, -O1.y],
+        [b1x, topY, -b1y],
+        [uB0, bevelT],
+        [uO0, 1],
+        [uO1, 1],
+        [uB1, bevelT]
+      );
+    } else if (perfil === 'media_cana') {
+      const bullT = Math.min(0.18, 0.032 / safeWidth);
+      const [b0x, b0y] = lerpPt(I0, O0, bullT);
+      const [b1x, b1y] = lerpPt(I1, O1, bullT);
+      const [uB0, uB1] = uTopAtV(bullT);
+      const midY = topY * 0.52;
+      const overhang = 0.014;
+
+      // Arco redondeado (media caña) en 3 facetas suaves hacia el agua
+      const p0a: [number, number, number] = [I0.x, bottomY, -I0.y];
+      const p1a: [number, number, number] = [I1.x, bottomY, -I1.y];
+      const p0b: [number, number, number] = [I0.x - (O0.x - I0.x) * (overhang / safeWidth), midY, -(I0.y - (O0.y - I0.y) * (overhang / safeWidth))];
+      const p1b: [number, number, number] = [I1.x - (O1.x - I1.x) * (overhang / safeWidth), midY, -(I1.y - (O1.y - I1.y) * (overhang / safeWidth))];
+      const p0c: [number, number, number] = [I0.x, topY * 0.88, -I0.y];
+      const p1c: [number, number, number] = [I1.x, topY * 0.88, -I1.y];
+
+      pushQuad(p0b, p1b, p1a, p0a, [uI0, 0.04], [uI1, 0.04], [uI1, 0], [uI0, 0]);
+      pushQuad(p0c, p1c, p1b, p0b, [uI0, 0.02], [uI1, 0.02], [uI1, 0.04], [uI0, 0.04]);
+      pushQuad(
+        p0c,
+        [b0x, topY, -b0y],
+        [b1x, topY, -b1y],
+        p1c,
+        [uI0, 0],
+        [uB0, bullT],
+        [uB1, bullT],
+        [uI1, 0]
+      );
+      pushQuad(
+        [b0x, topY, -b0y],
+        [O0.x, topY, -O0.y],
+        [O1.x, topY, -O1.y],
+        [b1x, topY, -b1y],
+        [uB0, bullT],
+        [uO0, 1],
+        [uO1, 1],
+        [uB1, bullT]
+      );
+    } else {
+      // Borde recto minimalista: cara superior limpia + canto interior 90°
+      pushQuad(
+        [I0.x, topY, -I0.y],
+        [O0.x, topY, -O0.y],
+        [O1.x, topY, -O1.y],
+        [I1.x, topY, -I1.y],
+        [uI0, 0],
+        [uO0, 1],
+        [uO1, 1],
+        [uI1, 0]
+      );
+      pushQuad(
+        [I0.x, topY, -I0.y],
+        [I1.x, topY, -I1.y],
+        [I1.x, bottomY, -I1.y],
+        [I0.x, bottomY, -I0.y],
+        [uI0, 0],
+        [uI1, 0],
+        [uI1, 0.06],
+        [uI0, 0.06]
+      );
     }
+
+    // Canto exterior vertical
+    pushQuad(
+      [O0.x, topY, -O0.y],
+      [O0.x, bottomY, -O0.y],
+      [O1.x, bottomY, -O1.y],
+      [O1.x, topY, -O1.y],
+      [uO0, 1],
+      [uO0, 0.94],
+      [uO1, 0.94],
+      [uO1, 1]
+    );
+
+    // Cara inferior (cierra la pieza)
+    pushQuad(
+      [I0.x, bottomY, -I0.y],
+      [I1.x, bottomY, -I1.y],
+      [O1.x, bottomY, -O1.y],
+      [O0.x, bottomY, -O0.y],
+      [uI0, 0],
+      [uI1, 0],
+      [uO1, 1],
+      [uO0, 1]
+    );
+
+    uAccum += segLen;
   }
 
-  const posAttr = geo.getAttribute('position');
-  const uvAttr = geo.getAttribute('uv');
-  if (posAttr && uvAttr) {
-    for (let i = 0; i < posAttr.count; i++) {
-      const vx = posAttr.getX(i);
-      const vy = posAttr.getY(i);
-      const vz = posAttr.getZ(i);
-      const px = vx;
-      const py = -vz;
-
-      if (segments.length === 0) {
-        uvAttr.setXY(i, vx + vy * 0.25, vz + vy * 0.25);
-        continue;
-      }
-
-      let bestDistSq = Infinity;
-      let bestU = 0;
-      for (let s = 0; s < segments.length; s++) {
-        const seg = segments[s];
-        const t = Math.max(
-          0,
-          Math.min(1, ((px - seg.ax) * seg.dx + (py - seg.ay) * seg.dy) / seg.lenSq)
-        );
-        const qx = seg.ax + t * seg.dx;
-        const qy = seg.ay + t * seg.dy;
-        const dSq = (px - qx) * (px - qx) + (py - qy) * (py - qy);
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
-          bestU = seg.uStart + t * seg.len;
-        }
-      }
-
-      const radialV = Math.sqrt(bestDistSq) + Math.abs(vy) * 0.35;
-      uvAttr.setXY(i, bestU, radialV);
-    }
-    uvAttr.needsUpdate = true;
-  }
-
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
   return geo;
@@ -812,7 +939,8 @@ export function buildWaterSurfaceGeometry(
 export function buildPool3DGeometries(
   shapeInput?: string,
   dimsInput?: Partial<PoolDimensions> | null,
-  copingWidth = 0.36
+  copingWidth = 0.36,
+  perfilCoronacion: PerfilCoronacion = 'recto'
 ): Pool3DGeometries {
   const dims = sanitizePoolDims3D(dimsInput);
   const contourData = createCenteredPoolContour(shapeInput, dims);
@@ -838,7 +966,7 @@ export function buildPool3DGeometries(
     false
   );
 
-  const copingGeo = buildHollowCopingGeometry(contourData, copingWidth);
+  const copingGeo = buildHollowCopingGeometry(contourData, copingWidth, perfilCoronacion);
   const waterSurfaceGeo = buildWaterSurfaceGeometry(contourData, -0.1);
 
   const insetContour = offsetContour2D(contour, -0.015);

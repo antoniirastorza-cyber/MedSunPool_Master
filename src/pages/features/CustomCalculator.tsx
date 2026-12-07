@@ -23,6 +23,7 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import FiltrationGroupSelector from '../../components/filtration/FiltrationGroupSelector';
+import { HidraulicaConfigPanel } from '../../components/filtration/HidraulicaConfigPanel';
 import AcabadoCatalogSelector from '../../components/materials/AcabadoCatalogSelector';
 import Pool2DBlueprint from '../../components/visualization/Pool2DBlueprint';
 import Pool3DViewer from '../../components/visualization/Pool3DViewerFinal';
@@ -46,9 +47,21 @@ import {
 } from '../../services/filtracionService';
 import { getPreciosBase } from '../../services/preciosBaseService';
 import { saveCustomQuote } from '../../services/presupuestosService';
-import { FormatoPiezaCm } from '../../features/presupuestos/types/presupuestos';
+import {
+  calcularInstalacionHidraulica,
+  DEFAULT_HIDRAULICA_CONFIG,
+  extractSkimmersFromGroup,
+} from '../../features/presupuestos/services/hidraulicaCalculator';
+import {
+  ConfiguracionHidraulica,
+  DisposicionCoronacion,
+  FormatoPiezaCm,
+  PerfilCoronacion,
+} from '../../features/presupuestos/types/presupuestos';
 import {
   formatFormatoPiezaLabel,
+  getDisposicionCoronacionLabel,
+  getPerfilCoronacionLabel,
   normalizeAcabadosCatalog,
   toPresupuestoMaterial,
 } from '../../utils/acabadosHelpers';
@@ -118,6 +131,12 @@ const CustomCalculator: React.FC = () => {
   });
   const [coatingFormat, setCoatingFormat] = useState<FormatoPiezaCm | undefined>(undefined);
   const [copingFormat, setCopingFormat] = useState<FormatoPiezaCm | undefined>(undefined);
+  const [copingDisposicion, setCopingDisposicion] = useState<DisposicionCoronacion>(
+    'losas_rectangulares'
+  );
+  const [copingPerfil, setCopingPerfil] = useState<PerfilCoronacion>('recto');
+  const [hidraulicaConfig, setHidraulicaConfig] =
+    useState<ConfiguracionHidraulica>(DEFAULT_HIDRAULICA_CONFIG);
   const [extraSkimmers, setExtraSkimmers] = useState<number>(0);
   const [selectedSkimmerId, setSelectedSkimmerId] = useState<string>('');
   const [clientName, setClientName] = useState('');
@@ -262,6 +281,25 @@ const CustomCalculator: React.FC = () => {
     [catalogItems]
   );
 
+  const selectedFiltrationGroup = useMemo(
+    () => filtrationGroups.find(g => g.id === selectedIds.grupoFiltracion) || null,
+    [filtrationGroups, selectedIds.grupoFiltracion]
+  );
+
+  const hidraulicaCalculo = useMemo(() => {
+    const normalized = normalizePoolDimensions(dims);
+    return calcularInstalacionHidraulica({
+      largo: normalized.largo,
+      ancho: normalized.ancho,
+      perimetroM: metrics.perimeter || undefined,
+      superficieEspejoM2: metrics.area || undefined,
+      volumenM3: metrics.volume || undefined,
+      skimmersGrupo: extractSkimmersFromGroup(selectedFiltrationGroup),
+      skimmersExtra: extraSkimmers,
+      config: hidraulicaConfig,
+    });
+  }, [dims, metrics, selectedFiltrationGroup, extraSkimmers, hidraulicaConfig]);
+
   // --- 4. Cost Calculation ---
   const costs = useMemo(() => {
     if (!config)
@@ -271,6 +309,7 @@ const CustomCalculator: React.FC = () => {
         coronacion: 0,
         equipamiento: 0,
         skimmers: 0,
+        hidraulica: 0,
         extras: 0,
         totalNeto: 0,
         iva: 0,
@@ -309,11 +348,16 @@ const CustomCalculator: React.FC = () => {
       return acc + (p?.precio || 0);
     }, 0);
 
+    const hidraulicaCost = hidraulicaCalculo.incluirHidraulicaEnPresupuesto
+      ? hidraulicaCalculo.costeTotal
+      : 0;
+
     let multiplier = 1;
     if (quality === 'Premium') multiplier = 1.15;
     if (quality === 'Económica') multiplier = 0.9;
 
-    const totalNeto = (vasoCost + eqCost + coatingCost + copingCost + extrasCost) * multiplier;
+    const totalNeto =
+      (vasoCost + eqCost + hidraulicaCost + coatingCost + copingCost + extrasCost) * multiplier;
     const ivaAmount = totalNeto * (config.iva / 100);
 
     return {
@@ -322,6 +366,7 @@ const CustomCalculator: React.FC = () => {
       coronacion: copingCost,
       equipamiento: eqCost,
       skimmers: skimmersCost,
+      hidraulica: hidraulicaCost,
       extras: extrasCost,
       totalNeto,
       iva: ivaAmount,
@@ -339,6 +384,7 @@ const CustomCalculator: React.FC = () => {
     filtrationGroups,
     extraSkimmers,
     activeSkimmerOption.precio,
+    hidraulicaCalculo,
   ]);
 
   // --- 5. Save Handler ---
@@ -347,6 +393,29 @@ const CustomCalculator: React.FC = () => {
     setSaving(true);
     try {
       const normalizedDims = normalizePoolDimensions(dims);
+      const customLineas: PiscinaPersonalizadaPayload['lineasDetalle'] = [];
+      if (extraSkimmers > 0) {
+        customLineas.push({
+          concepto: `Skimmer adicional (${activeSkimmerOption.nombre})`,
+          tipo: 'FILTRACION',
+          cantidad: extraSkimmers,
+          unidad: 'ud',
+          precioUnitario: activeSkimmerOption.precio,
+          subtotal: costs.skimmers,
+        });
+      }
+      if (costs.hidraulica > 0) {
+        customLineas.push({
+          concepto: `Instalación Hidráulica y Tuberías a Caseta (${hidraulicaCalculo.distanciaCasetaM} m)`,
+          tipo: 'HIDRAULICA',
+          cantidad: 1,
+          unidad: 'ud',
+          precioUnitario: costs.hidraulica,
+          subtotal: costs.hidraulica,
+          descripcion: `${hidraulicaCalculo.metrosTotalesM} m PVC (${hidraulicaCalculo.diametroAspiracionMm}/${hidraulicaCalculo.diametroImpulsionMm} mm)`,
+        });
+      }
+
       const payload: PiscinaPersonalizadaPayload = {
         tipo: 'Personalizada',
         forma: shape,
@@ -374,22 +443,13 @@ const CustomCalculator: React.FC = () => {
             : '',
           coatingFormat ? `Formato recubrimiento: ${formatFormatoPiezaLabel(coatingFormat)}` : '',
           copingFormat ? `Formato coronación: ${formatFormatoPiezaLabel(copingFormat)}` : '',
+          `Disposición coronación: ${getDisposicionCoronacionLabel(copingDisposicion)}`,
+          `Canto coronación: ${getPerfilCoronacionLabel(copingPerfil)}`,
+          `Hidráulica: caseta a ${hidraulicaCalculo.distanciaCasetaM}m (${hidraulicaCalculo.metrosTotalesM}m PVC Ø${hidraulicaCalculo.diametroAspiracionMm}/${hidraulicaCalculo.diametroImpulsionMm}mm)`,
         ]
           .filter(Boolean)
           .join(' | '),
-        lineasDetalle:
-          extraSkimmers > 0
-            ? [
-                {
-                  concepto: `Skimmer adicional (${activeSkimmerOption.nombre})`,
-                  tipo: 'FILTRACION',
-                  cantidad: extraSkimmers,
-                  unidad: 'ud',
-                  precioUnitario: activeSkimmerOption.precio,
-                  subtotal: costs.skimmers,
-                },
-              ]
-            : undefined,
+        lineasDetalle: customLineas.length > 0 ? customLineas : undefined,
         fecha: new Date(),
         usuarioId: currentUser?.uid || 'unknown',
         clienteNombre: clientName,
@@ -710,6 +770,13 @@ const CustomCalculator: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              <HidraulicaConfigPanel
+                config={hidraulicaConfig}
+                calculo={hidraulicaCalculo}
+                onChange={setHidraulicaConfig}
+                compact
+              />
             </div>
           )}
 
@@ -765,10 +832,20 @@ const CustomCalculator: React.FC = () => {
                   items={copings}
                   selectedId={selectedIds.coronacion}
                   selectedFormato={copingFormat}
+                  selectedDisposicion={copingDisposicion}
+                  selectedPerfil={copingPerfil}
                   onFormatoChange={setCopingFormat}
+                  onDisposicionChange={setCopingDisposicion}
+                  onPerfilChange={setCopingPerfil}
                   onSelect={item => {
                     setSelectedIds(prev => ({ ...prev, coronacion: item.id }));
                     setCopingFormat(item.formatoPiezaCm);
+                    if (item.disposicionCoronacion) {
+                      setCopingDisposicion(item.disposicionCoronacion);
+                    }
+                    if (item.perfilCoronacion) {
+                      setCopingPerfil(item.perfilCoronacion);
+                    }
                   }}
                   medida={metrics.perimeter}
                   compact
@@ -879,9 +956,15 @@ const CustomCalculator: React.FC = () => {
             }
             coronacion={
               selectedCopingItem
-                ? toPresupuestoMaterial(selectedCopingItem, copingFormat)
+                ? toPresupuestoMaterial(
+                    selectedCopingItem,
+                    copingFormat,
+                    copingDisposicion,
+                    copingPerfil
+                  )
                 : null
             }
+            hidraulica={hidraulicaCalculo}
           />
         </div>
 
@@ -892,7 +975,7 @@ const CustomCalculator: React.FC = () => {
         >
           <h4 className="text-xs font-bold text-gray-400 uppercase mb-2">Plano Técnico</h4>
           <div className="border border-gray-100 rounded-lg mb-4 bg-white">
-            <Pool2DBlueprint shape={shape} dims={dims} />
+            <Pool2DBlueprint shape={shape} dims={dims} hidraulica={hidraulicaCalculo} />
           </div>
 
           <h4 className="text-xs font-bold text-gray-400 uppercase mb-2">Métricas</h4>
@@ -930,6 +1013,16 @@ const CustomCalculator: React.FC = () => {
                 <span>Skimmers extra (+{extraSkimmers})</span>
                 <span className="font-semibold whitespace-nowrap">
                   +{costs.skimmers.toFixed(0)}€
+                </span>
+              </div>
+            )}
+            {hidraulicaCalculo.incluirHidraulicaEnPresupuesto && (
+              <div className="flex justify-between items-center gap-2">
+                <span className="text-slate-600">
+                  Hidráulica ({hidraulicaCalculo.distanciaCasetaM}m)
+                </span>
+                <span className="font-semibold text-navy whitespace-nowrap">
+                  {costs.hidraulica.toFixed(0)}€
                 </span>
               </div>
             )}

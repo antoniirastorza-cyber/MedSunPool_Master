@@ -378,6 +378,7 @@ export type LineaDetalleTipo =
   | 'ESCALERA'
   | 'CLIMATIZACION'
   | 'FILTRACION'
+  | 'HIDRAULICA'
   | 'ILUMINACION'
   | 'LIMPIEZA'
   | 'TRATAMIENTO_AGUA'
@@ -470,6 +471,7 @@ export interface PiscinaPersonalizadaPayload {
     equipamiento: number; // Filter + Pump
     escalera?: number; // Stair cost
     filtracion?: number; // Filtration group cost
+    hidraulica?: number; // Hydraulic piping & house run cost
     iluminacion?: number;
     climatizacion?: number;
     limpieza?: number;

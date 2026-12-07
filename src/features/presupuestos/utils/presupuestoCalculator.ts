@@ -4,12 +4,18 @@ import {
   LineaDetalleTipo,
   PrecioBaseVaso,
 } from '../../../types';
-import { formatFormatoPiezaLabel } from '../../../utils/acabadosHelpers';
+import {
+  formatFormatoPiezaLabel,
+  getDisposicionCoronacionLabel,
+  getPerfilCoronacionLabel,
+} from '../../../utils/acabadosHelpers';
+import { calcularInstalacionHidraulica } from '../services/hidraulicaCalculator';
 import {
   AnalisisTerreno,
   CalidadPresupuesto,
   ComponentePresupuesto,
   ExcavacionDetalle,
+  HidraulicaCalculo,
   ObraCivilConfig,
   Presupuesto,
   PresupuestoDesglose,
@@ -265,6 +271,17 @@ export const calcularDesglosePresupuesto = (
     if (presupuesto.coronacion) {
       const precioML = Number(presupuesto.coronacion.precio || 0);
       const corFormatoLabel = formatFormatoPiezaLabel(presupuesto.coronacion.formatoPiezaCm);
+      const corExtras = [
+        corFormatoLabel ? `Formato pieza: ${corFormatoLabel}` : '',
+        presupuesto.coronacion.disposicionCoronacion
+          ? getDisposicionCoronacionLabel(presupuesto.coronacion.disposicionCoronacion)
+          : '',
+        presupuesto.coronacion.perfilCoronacion
+          ? getPerfilCoronacionLabel(presupuesto.coronacion.perfilCoronacion)
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' • ');
       coronacion = round2(perimetro * precioML);
       lineasDetalle.push({
         concepto: `Coronación: ${presupuesto.coronacion.nombre}`,
@@ -274,7 +291,7 @@ export const calcularDesglosePresupuesto = (
         base: perimetro,
         precioUnitario: round2(precioML),
         subtotal: coronacion,
-        ...(corFormatoLabel ? { descripcion: `Formato pieza: ${corFormatoLabel}` } : {}),
+        ...(corExtras ? { descripcion: corExtras } : {}),
       });
     }
   }
@@ -436,6 +453,33 @@ export const calcularDesglosePresupuesto = (
 
   const totalImpermeabilizacion = round2(impermeabilizacion + impermeabilizacionMallaExtra);
 
+  // 3b. Instalación hidráulica y acometida a caseta (si se ha configurado)
+  let hidraulica = 0;
+  let hidraulicaCalculo: HidraulicaCalculo | undefined;
+  if (!isProductoSuelto && presupuesto.hidraulica) {
+    const piscina = presupuesto.piscina;
+    hidraulicaCalculo = calcularInstalacionHidraulica({
+      largo: Number(piscina?.dimensiones?.largo || 8),
+      ancho: Number(piscina?.dimensiones?.ancho || 4),
+      perimetroM: Number(piscina?.metrosLineales || 0) || undefined,
+      superficieEspejoM2: Number(piscina?.superficieEspejo || 0) || undefined,
+      volumenM3: Number(piscina?.volumen || 0) || undefined,
+      config: presupuesto.hidraulica,
+    });
+    if (hidraulicaCalculo.incluirHidraulicaEnPresupuesto && hidraulicaCalculo.costeTotal > 0) {
+      hidraulica = round2(hidraulicaCalculo.costeTotal);
+      lineasDetalle.push({
+        concepto: `Instalación Hidráulica y Tuberías a Caseta (${hidraulicaCalculo.distanciaCasetaM} m)`,
+        tipo: 'HIDRAULICA',
+        cantidad: 1,
+        unidad: 'ud',
+        precioUnitario: hidraulica,
+        subtotal: hidraulica,
+        descripcion: `${hidraulicaCalculo.metrosTotalesM} m PVC (${hidraulicaCalculo.diametroAspiracionMm}/${hidraulicaCalculo.diametroImpulsionMm} mm) • ${hidraulicaCalculo.numSkimmers} skimmers • ${hidraulicaCalculo.numImpulsores} impulsores • ${hidraulicaCalculo.numSumideros} sumidero(s)`,
+      });
+    }
+  }
+
   // 4. Totales, multiplicador de calidad, descuento e IVA
   const subtotalPartidas = round2(
     excavacion +
@@ -444,6 +488,7 @@ export const calcularDesglosePresupuesto = (
       recubrimiento +
       coronacion +
       filtracion +
+      hidraulica +
       escaleras +
       climatizacion +
       iluminacion +
@@ -489,6 +534,8 @@ export const calcularDesglosePresupuesto = (
     recubrimientoIncluidoEnImpermeabilizacion,
     coronacion,
     filtracion,
+    hidraulica,
+    hidraulicaCalculo,
     escaleras,
     climatizacion,
     iluminacion,

@@ -144,6 +144,7 @@ const SelectorRecubrimientos: React.FC = () => {
             impermeabilizacion={selectedImp}
             coronacion={currentPresupuesto.coronacion}
             escalera={currentPresupuesto.escalera}
+            hidraulica={desglose.hidraulicaCalculo}
             initialShowWater
             compact
           />

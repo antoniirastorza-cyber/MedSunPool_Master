@@ -158,6 +158,7 @@ export const presupuestoToQuotePayload = (
       equipamiento: equipamientoTotal,
       escalera: desglose.escaleras,
       filtracion: desglose.filtracion,
+      hidraulica: desglose.hidraulica,
       iluminacion: desglose.iluminacion,
       climatizacion: desglose.climatizacion,
       limpieza: desglose.limpieza,

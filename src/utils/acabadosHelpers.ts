@@ -10,7 +10,12 @@ import {
   RECUBRIMIENTO_FAMILIAS_META,
   TexturaTipoAcabado,
 } from '../data/acabadosCatalogoBase';
-import { FormatoPiezaCm, Material } from '../features/presupuestos/types/presupuestos';
+import {
+  DisposicionCoronacion,
+  FormatoPiezaCm,
+  Material,
+  PerfilCoronacion,
+} from '../features/presupuestos/types/presupuestos';
 
 export interface AcabadoSelectableItem {
   id: string;
@@ -31,6 +36,8 @@ export interface AcabadoSelectableItem {
   urlFabricante?: string;
   imagenUrl?: string;
   formatoPiezaCm?: FormatoPiezaCm;
+  disposicionCoronacion?: DisposicionCoronacion;
+  perfilCoronacion?: PerfilCoronacion;
   orden: number;
 }
 
@@ -201,6 +208,11 @@ function fromBaseCatalogItem(item: AcabadoCatalogoBaseItem): AcabadoSelectableIt
     serie: item.serie,
     urlFabricante: item.urlFabricante,
     formatoPiezaCm: getDefaultFormatoPieza(item.familia, item.tipo),
+    disposicionCoronacion:
+      item.tipo === 'coronacion'
+        ? getDefaultDisposicionCoronacion(item.familia)
+        : undefined,
+    perfilCoronacion: item.tipo === 'coronacion' ? 'recto' : undefined,
     orden: item.orden,
   };
 }
@@ -222,7 +234,66 @@ export const CORONACION_FORMATOS_CM: readonly FormatoPiezaCm[] = [
   { largo: 60, ancho: 33, etiqueta: '60×33 cm' },
   { largo: 80, ancho: 33, etiqueta: '80×33 cm' },
   { largo: 100, ancho: 33, etiqueta: '100×33 cm' },
+  { largo: 50, ancho: 50, etiqueta: '50×50 cm' },
+  { largo: 60, ancho: 60, etiqueta: '60×60 cm' },
 ];
+
+export const DISPOSICIONES_CORONACION: readonly {
+  id: DisposicionCoronacion;
+  label: string;
+  descripcion: string;
+}[] = [
+  {
+    id: 'losas_rectangulares',
+    label: 'Losas rectas',
+    descripcion: 'Piezas alineadas con juntas perpendiculares al borde del agua.',
+  },
+  {
+    id: 'losas_rompejuntas',
+    label: 'A rompejuntas',
+    descripcion: 'Doble hilada trabada escalonada ideal para bordes anchos.',
+  },
+  {
+    id: 'lamas_longitudinales',
+    label: 'Lamas largas',
+    descripcion: 'Tiras paralelas al perímetro de la piscina.',
+  },
+  {
+    id: 'lamas_transversales',
+    label: 'Lamas cruzadas',
+    descripcion: 'Tiras cortas perpendiculares al borde del agua.',
+  },
+] as const;
+
+export const PERFILES_CORONACION: readonly {
+  id: PerfilCoronacion;
+  label: string;
+}[] = [
+  { id: 'recto', label: 'Borde recto' },
+  { id: 'media_cana', label: 'Media caña' },
+  { id: 'biselado', label: 'Biselado' },
+] as const;
+
+export function getDefaultDisposicionCoronacion(familia: string): DisposicionCoronacion {
+  if (familia === 'composite' || familia === 'madera') {
+    return 'lamas_longitudinales';
+  }
+  return 'losas_rectangulares';
+}
+
+export function getDisposicionCoronacionLabel(disposicion?: DisposicionCoronacion): string {
+  return DISPOSICIONES_CORONACION.find(d => d.id === disposicion)?.label || 'Losas rectas';
+}
+
+export function getPerfilCoronacionLabel(perfil?: PerfilCoronacion): string {
+  return PERFILES_CORONACION.find(p => p.id === perfil)?.label || 'Borde recto';
+}
+
+export function getCopingWidthMeters(formato?: FormatoPiezaCm | null): number {
+  const anchoCm = Number(formato?.ancho);
+  if (!Number.isFinite(anchoCm) || anchoCm <= 0) return 0.36;
+  return Math.min(0.7, Math.max(0.2, anchoCm / 100));
+}
 
 export function getFormatosPresetsParaFamilia(
   familia: string,
@@ -419,6 +490,12 @@ export function normalizeAcabadosCatalog(
       urlFabricante: raw.urlFabricante || baseRef?.urlFabricante,
       imagenUrl: imagenUrl || undefined,
       formatoPiezaCm: raw.formatoPiezaCm || getDefaultFormatoPieza(familia, tipo),
+      disposicionCoronacion:
+        tipo === 'coronacion'
+          ? raw.disposicionCoronacion || getDefaultDisposicionCoronacion(familia)
+          : undefined,
+      perfilCoronacion:
+        tipo === 'coronacion' ? raw.perfilCoronacion || 'recto' : undefined,
       orden:
         typeof raw.ordenVisualizacion === 'number'
           ? raw.ordenVisualizacion
@@ -515,7 +592,9 @@ export function groupAcabadosByFamily(
 
 export function toPresupuestoMaterial(
   item: AcabadoSelectableItem,
-  formatoOverride?: FormatoPiezaCm
+  formatoOverride?: FormatoPiezaCm,
+  disposicionOverride?: DisposicionCoronacion,
+  perfilOverride?: PerfilCoronacion
 ): Material {
   return {
     id: item.id,
@@ -536,5 +615,7 @@ export function toPresupuestoMaterial(
     serie: item.serie,
     urlFabricante: item.urlFabricante,
     formatoPiezaCm: formatoOverride ?? item.formatoPiezaCm,
+    disposicionCoronacion: disposicionOverride ?? item.disposicionCoronacion,
+    perfilCoronacion: perfilOverride ?? item.perfilCoronacion,
   };
 }

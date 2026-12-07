@@ -1,13 +1,14 @@
 /* eslint-disable react/no-unknown-property */
 import { Grid, OrbitControls } from '@react-three/drei';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Camera, Compass, Droplets, Eye, EyeOff, Focus, Layers, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import { Camera, Compass, Droplets, Eye, EyeOff, Focus, Layers, Maximize2, Wrench, ZoomIn, ZoomOut } from 'lucide-react';
 import React, { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { PoolDimensions } from '../../features/presupuestos/components/scene/types';
 import {
   Escalera,
+  HidraulicaCalculo,
   ImpermeabilizacionSeleccion,
   Material,
 } from '../../features/presupuestos/types/presupuestos';
@@ -22,7 +23,8 @@ import {
   useSafeCoatingTexture,
   useSafeCopingTexture,
 } from '../../features/presupuestos/utils/pool3DMaterials';
-import { formatFormatoPiezaLabel } from '../../utils/acabadosHelpers';
+import { formatFormatoPiezaLabel, getCopingWidthMeters } from '../../utils/acabadosHelpers';
+import Pool3DHydraulics from './Pool3DHydraulics';
 import Pool3DStairs from './Pool3DStairs';
 
 export type PoolCameraPreset = 'perspectiva' | 'planta' | 'perfil';
@@ -41,7 +43,9 @@ export interface Pool3DUnifiedViewerProps {
   impermeabilizacion?: ImpermeabilizacionSeleccion | null;
   coronacion?: Material | null;
   escalera?: Escalera | null;
+  hidraulica?: HidraulicaCalculo | null;
   initialShowWater?: boolean;
+  initialShowHydraulics?: boolean;
   compact?: boolean;
   hideToolbar?: boolean;
   transparentBackground?: boolean;
@@ -185,7 +189,9 @@ interface PoolSceneProps {
   impermeabilizacion?: ImpermeabilizacionSeleccion | null;
   coronacion?: Material | null;
   escalera?: Escalera | null;
+  hidraulica?: HidraulicaCalculo | null;
   showWater: boolean;
+  showHydraulics: boolean;
   transparentBackground?: boolean;
   preset: PoolCameraPreset;
   presetVersion: number;
@@ -203,7 +209,9 @@ const PoolScene: React.FC<PoolSceneProps> = ({
   impermeabilizacion,
   coronacion,
   escalera,
+  hidraulica,
   showWater,
+  showHydraulics,
   transparentBackground,
   preset,
   presetVersion,
@@ -214,7 +222,13 @@ const PoolScene: React.FC<PoolSceneProps> = ({
   const { gl, scene, camera } = useThree();
   const gridGroupRef = useRef<THREE.Group | null>(null);
 
-  const geometries = useMemo(() => buildPool3DGeometries(shape, dims, 0.36), [shape, dims]);
+  const copingWidth = getCopingWidthMeters(coronacion?.formatoPiezaCm);
+  const copingPerfil = coronacion?.perfilCoronacion || 'recto';
+
+  const geometries = useMemo(
+    () => buildPool3DGeometries(shape, dims, copingWidth, copingPerfil),
+    [shape, dims, copingWidth, copingPerfil]
+  );
 
   useEffect(() => {
     return () => {
@@ -365,6 +379,15 @@ const PoolScene: React.FC<PoolSceneProps> = ({
           copingTexture={copingTexture}
         />
 
+        {/* Esquema hidráulico 3D (skimmers, impulsores, sumidero, limpiafondos y salida a caseta) */}
+        {showHydraulics && hidraulica && (
+          <Pool3DHydraulics
+            hidraulica={hidraulica}
+            bounds={geometries.contourData.bounds}
+            dims={geometries.dims}
+          />
+        )}
+
         {/* Lámina y volumen de agua */}
         {showWater && (
           <group name="pool-water-group">
@@ -437,7 +460,9 @@ const Pool3DUnifiedViewer: React.FC<Pool3DUnifiedViewerProps> = ({
   impermeabilizacion,
   coronacion,
   escalera,
+  hidraulica,
   initialShowWater = true,
+  initialShowHydraulics = false,
   compact = false,
   hideToolbar = false,
   transparentBackground = false,
@@ -448,12 +473,15 @@ const Pool3DUnifiedViewer: React.FC<Pool3DUnifiedViewerProps> = ({
   const [preset, setPreset] = useState<PoolCameraPreset>('perspectiva');
   const [presetVersion, setPresetVersion] = useState(0);
   const [showWater, setShowWater] = useState(initialShowWater);
+  const [showHydraulics, setShowHydraulics] = useState(initialShowHydraulics);
   const [capturedToast, setCapturedToast] = useState(false);
   const captureRef = useRef<Pool3DCaptureBridge | null>(null);
   const cameraActionsRef = useRef<CameraActionsBridge | null>(null);
 
   const summary = useMemo(() => {
-    const geoms = buildPool3DGeometries(shape, dims);
+    const copingWidth = getCopingWidthMeters(coronacion?.formatoPiezaCm);
+    const copingPerfil = coronacion?.perfilCoronacion || 'recto';
+    const geoms = buildPool3DGeometries(shape, dims, copingWidth, copingPerfil);
     const coating = resolveCoatingMaterialDescriptor({ recubrimiento, impermeabilizacion, textureUrl });
     const coping = resolveCopingMaterialDescriptor({ coronacion, copingUrl });
     const coatingFmt = formatFormatoPiezaLabel(coating.formatoPiezaCm);
@@ -539,7 +567,9 @@ const Pool3DUnifiedViewer: React.FC<Pool3DUnifiedViewerProps> = ({
               impermeabilizacion={impermeabilizacion}
               coronacion={coronacion}
               escalera={escalera}
+              hidraulica={hidraulica}
               showWater={showWater}
+              showHydraulics={showHydraulics}
               transparentBackground={transparentBackground}
               preset={preset}
               presetVersion={presetVersion}
@@ -575,6 +605,11 @@ const Pool3DUnifiedViewer: React.FC<Pool3DUnifiedViewerProps> = ({
             {escalera && escalera.tipo && escalera.tipo !== 'sin_escalera' && (
               <span className="bg-amber-50/95 text-amber-900 px-2.5 py-1 rounded-lg text-[11px] font-semibold shadow-sm border border-amber-200/80">
                 🪜 {escalera.nombre || escalera.tipo}
+              </span>
+            )}
+            {showHydraulics && hidraulica && (
+              <span className="bg-emerald-950/85 backdrop-blur-sm text-emerald-100 px-2.5 py-1 rounded-lg text-[11px] font-semibold shadow-sm">
+                Caseta {hidraulica.distanciaCasetaM}m · Asp. Ø{hidraulica.diametroAspiracionMm} · Imp. Ø{hidraulica.diametroImpulsionMm}
               </span>
             )}
           </div>
@@ -654,6 +689,21 @@ const Pool3DUnifiedViewer: React.FC<Pool3DUnifiedViewerProps> = ({
               {showWater ? <EyeOff size={12} /> : <Eye size={12} />}
               {showWater ? 'Ocultar agua' : 'Mostrar agua'}
             </button>
+            {hidraulica && (
+              <button
+                type="button"
+                onClick={() => setShowHydraulics(h => !h)}
+                className={`px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors ${
+                  showHydraulics
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+                title="Mostrar u ocultar skimmers, impulsores, sumidero y salida a caseta en 3D"
+              >
+                <Wrench size={12} />
+                Hidráulica
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">

@@ -2,6 +2,7 @@ import React from 'react';
 import { PoolDimensions, PoolShapeType } from '../../features/presupuestos/components/scene/types';
 import {
   Escalera,
+  HidraulicaCalculo,
   ImpermeabilizacionSeleccion,
   Material,
 } from '../../features/presupuestos/types/presupuestos';
@@ -16,8 +17,10 @@ interface Props {
   impermeabilizacion?: ImpermeabilizacionSeleccion | null;
   coronacion?: Material | null;
   escalera?: Escalera | null;
+  hidraulica?: HidraulicaCalculo | null;
   compact?: boolean;
   initialShowWater?: boolean;
+  initialShowHydraulics?: boolean;
   onCapture?: (dataUrl: string) => void;
 }
 
@@ -30,8 +33,10 @@ const Pool3DViewerFinal: React.FC<Props> = ({
   impermeabilizacion,
   coronacion,
   escalera,
+  hidraulica,
   compact,
   initialShowWater,
+  initialShowHydraulics,
   onCapture,
 }) => {
   return (
@@ -44,8 +49,10 @@ const Pool3DViewerFinal: React.FC<Props> = ({
       impermeabilizacion={impermeabilizacion}
       coronacion={coronacion}
       escalera={escalera}
+      hidraulica={hidraulica}
       compact={compact}
       initialShowWater={initialShowWater}
+      initialShowHydraulics={initialShowHydraulics}
       onCapture={onCapture}
     />
   );

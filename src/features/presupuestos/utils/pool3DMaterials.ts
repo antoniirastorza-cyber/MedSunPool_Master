@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import * as THREE from 'three';
-import { FormatoPiezaCm, ImpermeabilizacionSeleccion, Material } from '../types/presupuestos';
+import {
+  DisposicionCoronacion,
+  FormatoPiezaCm,
+  ImpermeabilizacionSeleccion,
+  Material,
+  PerfilCoronacion,
+} from '../types/presupuestos';
 
 export type CoatingPattern =
   | 'gresite'
@@ -41,6 +47,8 @@ export interface CoatingMaterialDescriptor {
 
 export interface CopingMaterialDescriptor {
   pattern: CopingPattern;
+  disposicion: DisposicionCoronacion;
+  perfil: PerfilCoronacion;
   label: string;
   baseColor: string;
   accentColor: string;
@@ -56,7 +64,8 @@ export interface CopingMaterialDescriptor {
 
 export function computeTileRepeatMetrics(
   pattern: CoatingPattern | CopingPattern,
-  formatoPiezaCm?: FormatoPiezaCm | null
+  formatoPiezaCm?: FormatoPiezaCm | null,
+  disposicion?: DisposicionCoronacion
 ): TileRepeatMetrics {
   const safeLargoCm =
     formatoPiezaCm && Number(formatoPiezaCm.largo) > 0 ? Number(formatoPiezaCm.largo) : undefined;
@@ -102,41 +111,63 @@ export function computeTileRepeatMetrics(
     };
   }
 
-  if (pattern === 'piedra' || pattern === 'hormigon') {
-    const pieceLargoM = Math.max(0.15, (safeLargoCm ?? 60) / 100);
-    const pieceAnchoM = Math.max(0.15, (safeAnchoCm ?? 33) / 100);
-    const cellsU = 2;
-    const cellsV = 1;
-    const spanUMeters = cellsU * pieceLargoM;
-    const spanVMeters = cellsV * pieceAnchoM;
-    return {
-      cellsU,
-      cellsV,
-      pieceLargoM,
-      pieceAnchoM,
-      spanUMeters,
-      spanVMeters,
-      repeatU: 1 / spanUMeters,
-      repeatV: 1 / spanVMeters,
-    };
-  }
+  if (
+    pattern === 'piedra' ||
+    pattern === 'hormigon' ||
+    pattern === 'composite' ||
+    pattern === 'madera'
+  ) {
+    const defaultLargo = pattern === 'composite' || pattern === 'madera' ? 100 : 60;
+    const pieceLargoM = Math.max(0.15, (safeLargoCm ?? defaultLargo) / 100);
+    const pieceAnchoM = Math.max(0.2, (safeAnchoCm ?? 33) / 100);
+    const effectiveDisp: DisposicionCoronacion =
+      disposicion ||
+      (pattern === 'composite' || pattern === 'madera'
+        ? 'lamas_longitudinales'
+        : 'losas_rectangulares');
 
-  if (pattern === 'composite' || pattern === 'madera') {
-    const pieceLargoM = Math.max(0.25, (safeLargoCm ?? 100) / 100);
-    const pieceAnchoM = Math.max(0.15, (safeAnchoCm ?? 33) / 100);
-    const cellsU = 1;
-    const cellsV = 4;
-    const spanUMeters = pieceLargoM;
-    const spanVMeters = pieceAnchoM;
+    // En la malla explícita de coronación, v recorre [0..1] exactamente a lo ancho de la pieza -> repeatV = 1
+    if (effectiveDisp === 'lamas_longitudinales') {
+      const spanUMeters = Math.max(0.4, pieceLargoM);
+      return {
+        cellsU: 1,
+        cellsV: 4,
+        pieceLargoM,
+        pieceAnchoM,
+        spanUMeters,
+        spanVMeters: pieceAnchoM,
+        repeatU: 1 / spanUMeters,
+        repeatV: 1,
+      };
+    }
+
+    if (effectiveDisp === 'lamas_transversales') {
+      const cellsU = 8;
+      const spanUMeters = Math.max(0.6, pieceLargoM * 1.4);
+      return {
+        cellsU,
+        cellsV: 1,
+        pieceLargoM,
+        pieceAnchoM,
+        spanUMeters,
+        spanVMeters: pieceAnchoM,
+        repeatU: 1 / spanUMeters,
+        repeatV: 1,
+      };
+    }
+
+    // losas_rectangulares / losas_rompejuntas
+    const cellsU = 2;
+    const spanUMeters = cellsU * pieceLargoM;
     return {
       cellsU,
-      cellsV,
+      cellsV: effectiveDisp === 'losas_rompejuntas' ? 2 : 1,
       pieceLargoM,
       pieceAnchoM,
       spanUMeters,
-      spanVMeters,
+      spanVMeters: pieceAnchoM,
       repeatU: 1 / spanUMeters,
-      repeatV: 1 / spanVMeters,
+      repeatV: 1,
     };
   }
 
@@ -445,7 +476,14 @@ export function resolveCopingMaterialDescriptor(input?: {
     CopingPattern,
     Omit<
       CopingMaterialDescriptor,
-      'pattern' | 'label' | 'remoteUrl' | 'tileRepeatU' | 'tileRepeatV' | 'formatoPiezaCm'
+      | 'pattern'
+      | 'disposicion'
+      | 'perfil'
+      | 'label'
+      | 'remoteUrl'
+      | 'tileRepeatU'
+      | 'tileRepeatV'
+      | 'formatoPiezaCm'
     >
   > = {
     composite: {
@@ -496,10 +534,18 @@ export function resolveCopingMaterialDescriptor(input?: {
   const groutColor =
     customGrout || (customColor ? adjustHexLightness(customColor, -0.2) : def.groutColor);
   const formatoPiezaCm = coronacion?.formatoPiezaCm;
-  const repeatMetrics = computeTileRepeatMetrics(pattern, formatoPiezaCm);
+  const disposicion: DisposicionCoronacion =
+    coronacion?.disposicionCoronacion ||
+    (pattern === 'composite' || pattern === 'madera'
+      ? 'lamas_longitudinales'
+      : 'losas_rectangulares');
+  const perfil: PerfilCoronacion = coronacion?.perfilCoronacion || 'recto';
+  const repeatMetrics = computeTileRepeatMetrics(pattern, formatoPiezaCm, disposicion);
 
   return {
     pattern,
+    disposicion,
+    perfil,
     label: coronacion?.nombre || defaultLabels[pattern],
     baseColor,
     accentColor,
@@ -674,113 +720,155 @@ export function createProceduralCopingTexture(
   ctx.fillStyle = desc.baseColor;
   ctx.fillRect(0, 0, size, size);
 
-  if (desc.pattern === 'composite' || desc.pattern === 'madera') {
-    const slats = 4;
-    const slatH = size / slats;
-    const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.5);
-    for (let i = 0; i < slats; i++) {
-      const rnd = deterministicNoise(i * 23);
-      ctx.fillStyle = rnd > 0.6 ? desc.baseColor : rnd > 0.25 ? midTone : desc.accentColor;
-      ctx.fillRect(0, i * slatH + 3, size, slatH - 6);
-      // Ranura oscura entre lamas longitudinales
-      ctx.fillStyle = desc.groutColor;
-      ctx.fillRect(0, (i + 1) * slatH - 3, size, 5);
+  const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.5);
+  const bevelLight = adjustHexLightness(desc.baseColor, 0.11);
+  const disposicion: DisposicionCoronacion =
+    desc.disposicion ||
+    (desc.pattern === 'composite' || desc.pattern === 'madera'
+      ? 'lamas_longitudinales'
+      : 'losas_rectangulares');
 
-      // Testa / junta transversal escalonada entre lamas
-      const jointX = ((i * 193 + 96) % (size - 40)) + 20;
-      ctx.fillRect(jointX, i * slatH + 2, 3, slatH - 4);
-
-      // Vetas longitudinales de madera/composite
-      ctx.globalAlpha = desc.pattern === 'madera' ? 0.28 : 0.16;
+  const drawMaterialDetail = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    seed: number,
+    horizontalGrain: boolean
+  ) => {
+    if (desc.pattern === 'composite' || desc.pattern === 'madera') {
+      ctx.globalAlpha = desc.pattern === 'madera' ? 0.25 : 0.14;
       ctx.strokeStyle = desc.groutColor;
-      ctx.lineWidth = 1.6;
-      for (let v = 0; v < 6; v++) {
-        const yOff = i * slatH + ((v + 1) * slatH) / 7;
+      ctx.lineWidth = 1.4;
+      const lines = horizontalGrain ? 5 : 4;
+      for (let v = 0; v < lines; v++) {
         ctx.beginPath();
-        ctx.moveTo(0, yOff);
-        ctx.lineTo(size, yOff + (deterministicNoise(i * 10 + v) - 0.5) * 8);
+        if (horizontalGrain) {
+          const yOff = y + ((v + 1) * h) / (lines + 1);
+          ctx.moveTo(x + 2, yOff);
+          ctx.lineTo(x + w - 2, yOff + (deterministicNoise(seed * 10 + v) - 0.5) * 4);
+        } else {
+          const xOff = x + ((v + 1) * w) / (lines + 1);
+          ctx.moveTo(xOff, y + 2);
+          ctx.lineTo(xOff + (deterministicNoise(seed * 10 + v) - 0.5) * 4, y + h - 2);
+        }
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
+      return;
     }
-  } else if (desc.pattern === 'hormigon') {
-    // Bloques prefabricados arquitectónicos con junta transversal nítida y bisel limpio
-    const cols = 2;
-    const w = size / cols;
-    const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.5);
-    const bevelHighlight = adjustHexLightness(desc.baseColor, 0.12);
+
+    if (desc.pattern === 'piedra') {
+      // Vetas naturales minerales suaves (sin diagonales de corte de malla)
+      ctx.globalAlpha = 0.18;
+      ctx.strokeStyle = desc.groutColor;
+      ctx.lineWidth = 1.3;
+      for (let v = 0; v < 3; v++) {
+        const y0 = y + 8 + deterministicNoise(seed * 97 + v * 13) * Math.max(8, h - 16);
+        const y1 = y + 8 + deterministicNoise(seed * 71 + v * 29) * Math.max(8, h - 16);
+        ctx.beginPath();
+        ctx.moveTo(x + 6, y0);
+        ctx.bezierCurveTo(
+          x + w * 0.35,
+          y0 + (y1 - y0) * 0.3,
+          x + w * 0.65,
+          y0 + (y1 - y0) * 0.7,
+          x + w - 6,
+          y1
+        );
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 0.13;
+      for (let p = 0; p < 85; p++) {
+        const px = x + 4 + deterministicNoise(seed * 101 + p * 17) * Math.max(4, w - 8);
+        const py = y + 4 + deterministicNoise(seed * 131 + p * 43) * Math.max(4, h - 8);
+        ctx.fillStyle = p % 3 === 0 ? bevelLight : desc.groutColor;
+        ctx.fillRect(px, py, 2.5, 2);
+      }
+      ctx.globalAlpha = 1;
+      return;
+    }
+
+    // Hormigón arquitectónico fratasado fino
+    ctx.globalAlpha = 0.1;
+    for (let p = 0; p < 70; p++) {
+      const px = x + 4 + deterministicNoise(seed * 89 + p * 19) * Math.max(4, w - 8);
+      const py = y + 4 + deterministicNoise(seed * 113 + p * 37) * Math.max(4, h - 8);
+      ctx.fillStyle = p % 2 === 0 ? desc.accentColor : desc.groutColor;
+      ctx.fillRect(px, py, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+  };
+
+  if (disposicion === 'lamas_longitudinales') {
+    const slats = 4;
+    const slatH = size / slats;
+    ctx.fillStyle = desc.groutColor;
+    ctx.fillRect(0, 0, size, size);
+
+    for (let i = 0; i < slats; i++) {
+      const rnd = deterministicNoise(i * 23);
+      ctx.fillStyle = rnd > 0.6 ? desc.baseColor : rnd > 0.25 ? midTone : desc.accentColor;
+      ctx.fillRect(0, i * slatH + 2, size, slatH - 5);
+
+      const jointX = ((i * 193 + 96) % (size - 40)) + 20;
+      ctx.fillStyle = desc.groutColor;
+      ctx.fillRect(jointX, i * slatH + 2, 3, slatH - 5);
+
+      drawMaterialDetail(0, i * slatH + 2, size, slatH - 5, i + 1, true);
+    }
+  } else if (disposicion === 'lamas_transversales') {
+    const cols = 8;
+    const colW = size / cols;
     ctx.fillStyle = desc.groutColor;
     ctx.fillRect(0, 0, size, size);
 
     for (let x = 0; x < cols; x++) {
-      const rnd = deterministicNoise(x * 37 + 11);
-      ctx.fillStyle = rnd > 0.5 ? desc.baseColor : midTone;
-      ctx.fillRect(x * w + 5, 6, w - 10, size - 12);
+      const rnd = deterministicNoise(x * 31 + 5);
+      ctx.fillStyle = rnd > 0.6 ? desc.baseColor : rnd > 0.25 ? midTone : desc.accentColor;
+      ctx.fillRect(x * colW + 2, 4, colW - 4, size - 8);
+      drawMaterialDetail(x * colW + 2, 4, colW - 4, size - 8, x + 1, false);
+    }
+  } else if (disposicion === 'losas_rompejuntas') {
+    const cols = 2;
+    const rows = 2;
+    const w = size / cols;
+    const h = size / rows;
+    ctx.fillStyle = desc.groutColor;
+    ctx.fillRect(0, 0, size, size);
 
-      // Bisel arquitectónico perimetral de cada pieza prefabricada
-      ctx.strokeStyle = bevelHighlight;
-      ctx.lineWidth = 3;
-      ctx.strokeRect(x * w + 7, 8, w - 14, size - 16);
-
-      // Micro-poro fino uniforme de hormigón fratasado
-      for (let i = 0; i < 220; i++) {
-        const rx = x * w + 10 + deterministicNoise(x * 500 + i * 17) * (w - 20);
-        const ry = 12 + deterministicNoise(x * 700 + i * 41) * (size - 24);
-        ctx.globalAlpha = 0.12;
-        ctx.fillStyle = i % 2 === 0 ? desc.accentColor : desc.groutColor;
-        ctx.fillRect(rx, ry, 2, 2);
+    for (let row = 0; row < rows; row++) {
+      const offsetX = row % 2 === 1 ? w * 0.5 : 0;
+      for (let col = -1; col <= cols; col++) {
+        const px = col * w + offsetX;
+        const py = row * h;
+        const rnd = deterministicNoise((col + 2) * 37 + row * 61);
+        ctx.fillStyle = rnd > 0.55 ? desc.baseColor : rnd > 0.2 ? midTone : desc.accentColor;
+        ctx.fillRect(px + 3, py + 3, w - 6, h - 6);
+        ctx.strokeStyle = bevelLight;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(px + 4, py + 4, w - 8, h - 8);
+        drawMaterialDetail(px + 4, py + 4, w - 8, h - 8, (col + 3) * 11 + row, true);
       }
-      ctx.globalAlpha = 1;
     }
   } else {
-    // Piedra natural: losas independientes con juntas transversales marcadas y veta mineral
+    // losas_rectangulares: juntas 100% perpendiculares y rectas al borde del agua
     const cols = 2;
     const w = size / cols;
-    const midTone = mixHexColors(desc.baseColor, desc.accentColor, 0.5);
-    const bevelLight = adjustHexLightness(desc.baseColor, 0.1);
     ctx.fillStyle = desc.groutColor;
     ctx.fillRect(0, 0, size, size);
 
     for (let x = 0; x < cols; x++) {
       const rnd = deterministicNoise(x * 53 + 7);
-      ctx.fillStyle = rnd > 0.5 ? desc.baseColor : midTone;
-      ctx.fillRect(x * w + 5, 5, w - 10, size - 10);
+      ctx.fillStyle = rnd > 0.55 ? desc.baseColor : rnd > 0.2 ? midTone : desc.accentColor;
+      ctx.fillRect(x * w + 4, 4, w - 8, size - 8);
 
-      // Bisel suave en bordes de losa
       ctx.strokeStyle = bevelLight;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x * w + 6, 6, w - 12, size - 12);
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(x * w + 5.5, 5.5, w - 11, size - 11);
 
-      // Vetas naturales minerales diagonales/orgánicas dentro de cada losa
-      ctx.globalAlpha = 0.24;
-      ctx.strokeStyle = desc.groutColor;
-      ctx.lineWidth = 1.6;
-      for (let v = 0; v < 4; v++) {
-        const y0 = 24 + deterministicNoise(x * 97 + v * 13) * (size - 48);
-        const y1 = 24 + deterministicNoise(x * 71 + v * 29) * (size - 48);
-        ctx.beginPath();
-        ctx.moveTo(x * w + 10, y0);
-        ctx.bezierCurveTo(
-          x * w + w * 0.35,
-          y0 + (y1 - y0) * 0.25,
-          x * w + w * 0.65,
-          y0 + (y1 - y0) * 0.75,
-          x * w + w - 10,
-          y1
-        );
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
+      drawMaterialDetail(x * w + 6, 6, w - 12, size - 12, x + 1, true);
     }
-
-    for (let i = 0; i < 420; i++) {
-      const rx = deterministicNoise(i * 19) * size;
-      const ry = deterministicNoise(i * 43) * size;
-      ctx.globalAlpha = 0.14;
-      ctx.fillStyle = i % 3 === 0 ? adjustHexLightness(desc.baseColor, 0.14) : desc.groutColor;
-      ctx.fillRect(rx, ry, 3, 2);
-    }
-    ctx.globalAlpha = 1;
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -909,6 +997,8 @@ export function useSafeCopingTexture(desc: CopingMaterialDescriptor): THREE.Text
     };
   }, [
     desc.pattern,
+    desc.disposicion,
+    desc.perfil,
     desc.baseColor,
     desc.accentColor,
     desc.groutColor,

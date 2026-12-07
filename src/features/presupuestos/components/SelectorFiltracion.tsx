@@ -1,13 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import FiltrationGroupSelector from '../../../components/filtration/FiltrationGroupSelector';
+import { HidraulicaConfigPanel } from '../../../components/filtration/HidraulicaConfigPanel';
+import Pool2DBlueprint from '../../../components/visualization/Pool2DBlueprint';
 import { catalogService } from '../../../services/catalogService';
 import { getGruposFiltracion } from '../../../services/filtracionService';
-import { GrupoFiltracion, UnifiedCatalogItem } from '../../../types';
+import { GrupoFiltracion, PoolShapeType, UnifiedCatalogItem } from '../../../types';
 import { usePresupuestos } from '../context/PresupuestosContext';
+import {
+  calcularInstalacionHidraulica,
+  DEFAULT_HIDRAULICA_CONFIG,
+  extractSkimmersFromGroup,
+} from '../services/hidraulicaCalculator';
 
 const SelectorFiltracion: React.FC = () => {
-  const { currentPresupuesto, addItem, removeItem, nextStep, prevStep } = usePresupuestos();
-  const volume = currentPresupuesto.piscina?.volumen || 0;
+  const { currentPresupuesto, addItem, removeItem, updateHidraulica, nextStep, prevStep } =
+    usePresupuestos();
+  const piscina = currentPresupuesto.piscina;
+  const volume = piscina?.volumen || 0;
 
   // Local state
   const [groups, setGroups] = useState<GrupoFiltracion[]>([]);
@@ -54,6 +63,25 @@ const SelectorFiltracion: React.FC = () => {
     init();
   }, [currentPresupuesto.items]);
 
+  const hidraulicaConfig = currentPresupuesto.hidraulica || DEFAULT_HIDRAULICA_CONFIG;
+  const selectedGroupObj = useMemo(
+    () => groups.find(g => g.id === selectedGroupId) || null,
+    [groups, selectedGroupId]
+  );
+  const hidraulicaCalculo = useMemo(
+    () =>
+      calcularInstalacionHidraulica({
+        largo: Number(piscina?.dimensiones?.largo || 8),
+        ancho: Number(piscina?.dimensiones?.ancho || 4),
+        perimetroM: Number(piscina?.metrosLineales || 0) || undefined,
+        superficieEspejoM2: Number(piscina?.superficieEspejo || 0) || undefined,
+        volumenM3: volume || undefined,
+        skimmersGrupo: extractSkimmersFromGroup(selectedGroupObj),
+        config: hidraulicaConfig,
+      }),
+    [piscina, volume, selectedGroupObj, hidraulicaConfig]
+  );
+
   const handleSelect = (groupId: string) => {
     setSelectedGroupId(groupId);
   };
@@ -82,6 +110,10 @@ const SelectorFiltracion: React.FC = () => {
       variante: `Para volumen: ${group.volumenMin}-${group.volumenMax} m³`,
     });
 
+    if (!currentPresupuesto.hidraulica) {
+      updateHidraulica(hidraulicaConfig);
+    }
+
     nextStep();
   };
 
@@ -95,13 +127,32 @@ const SelectorFiltracion: React.FC = () => {
       {loading ? (
         <div className="p-12 text-center text-gray-500">Cargando opciones de filtración...</div>
       ) : (
-        <FiltrationGroupSelector
-          volume={volume}
-          groups={groups}
-          catalog={catalog}
-          selectedGroupId={selectedGroupId}
-          onSelect={handleSelect}
-        />
+        <div className="space-y-6">
+          <FiltrationGroupSelector
+            volume={volume}
+            groups={groups}
+            catalog={catalog}
+            selectedGroupId={selectedGroupId}
+            onSelect={handleSelect}
+          />
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <HidraulicaConfigPanel
+              config={hidraulicaConfig}
+              calculo={hidraulicaCalculo}
+              onChange={updateHidraulica}
+            />
+            {piscina && (
+              <div className="h-[360px] rounded-xl overflow-hidden border border-slate-200 shadow-sm bg-white">
+                <Pool2DBlueprint
+                  shape={(piscina.forma || 'rectangular') as PoolShapeType}
+                  dims={piscina.dimensiones}
+                  hidraulica={hidraulicaCalculo}
+                />
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       <div className="flex justify-between mt-8 pt-6 border-t border-gray-100">
