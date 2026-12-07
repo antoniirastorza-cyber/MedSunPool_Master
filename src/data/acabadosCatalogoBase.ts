@@ -9,6 +9,7 @@ export type TexturaTipoAcabado =
   | 'liner'
   | 'microcemento'
   | 'porcelanico'
+  | 'pintura'
   | 'composite'
   | 'hormigon'
   | 'madera'

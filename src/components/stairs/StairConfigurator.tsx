@@ -1,5 +1,12 @@
 import { AlertTriangle, Info, MapPin } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { PoolDimensions as PoolDimensions3D } from '../../features/presupuestos/components/scene/types';
+import {
+  Escalera,
+  ImpermeabilizacionSeleccion,
+  Material,
+  TipoEscalera,
+} from '../../features/presupuestos/types/presupuestos';
 import { DEFAULT_STAIR_PARAMS, escalerasCalculator } from '../../services/escalerasCalculator';
 import {
   PoolDimensions,
@@ -9,6 +16,7 @@ import {
   StairQuoteLine,
   StairType,
 } from '../../types/stairs';
+import Pool3DUnifiedViewer from '../visualization/Pool3DUnifiedViewer';
 import Stair2DPlant from './Stair2DPlant';
 import Stair2DSide from './Stair2DSide';
 import Stair3DViewer from './Stair3DViewer';
@@ -19,6 +27,11 @@ interface StairConfiguratorProps {
   // poolDepth is legacy, now we use poolDimensions within params or state
   initialParams?: StairParams;
   pricingConfig: StairPricingConfig;
+  poolShape?: string;
+  poolDims?: Partial<PoolDimensions3D> | null;
+  recubrimiento?: Material | null;
+  impermeabilizacion?: ImpermeabilizacionSeleccion | null;
+  coronacion?: Material | null;
   onSave: (quoteLine: StairQuoteLine) => void;
   onCancel: () => void;
 }
@@ -27,6 +40,11 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
   type,
   initialParams,
   pricingConfig,
+  poolShape,
+  poolDims,
+  recubrimiento,
+  impermeabilizacion,
+  coronacion,
   onSave,
   onCancel,
 }) => {
@@ -123,6 +141,29 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
 
   // Obtain materials directly from config to render UI
   const MATERIALS = pricingConfig.materiales_recubrimiento || [];
+
+  const liveParams = result?.params || params;
+  const previewEscalera = useMemo<Escalera>(
+    () => ({
+      tipo: type as TipoEscalera,
+      nombre: `Escalera ${type}`,
+      peldaños: liveParams.numeroEscalones,
+      ancho: liveParams.largoEscalones || liveParams.diametro || 2,
+      parametros: liveParams,
+    }),
+    [type, liveParams]
+  );
+
+  const effectivePoolDims3D = useMemo<Partial<PoolDimensions3D>>(
+    () => ({
+      largo: liveParams.poolDimensions?.length || 8,
+      ancho: liveParams.poolDimensions?.width || 4,
+      profundidadMin: liveParams.poolDimensions?.depth || 1.2,
+      profundidadMax: liveParams.poolDimensions?.depth || 1.6,
+      ...(poolDims || {}),
+    }),
+    [liveParams.poolDimensions, poolDims]
+  );
 
   // POOL SELECTION STEP
   if (step === 'pool') {
@@ -369,21 +410,41 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
 
       {/* VISUALIZATION & METRICS */}
       <div className="w-full lg:w-2/3 flex flex-col gap-6">
-        {/* 3D Viewer */}
+        {/* 3D Viewer (forma real de la piscina si viene del wizard) */}
         <div className="bg-white p-2 rounded-xl shadow-sm border border-gray-100 relative overflow-hidden">
-          <Stair3DViewer type={type} params={result?.params || params} />
+          {poolShape ? (
+            <div className="h-[360px] rounded-lg overflow-hidden">
+              <Pool3DUnifiedViewer
+                shape={poolShape}
+                dims={effectivePoolDims3D}
+                recubrimiento={recubrimiento}
+                impermeabilizacion={impermeabilizacion}
+                coronacion={coronacion}
+                escalera={previewEscalera}
+                initialShowWater
+                compact
+              />
+            </div>
+          ) : (
+            <Stair3DViewer type={type} params={liveParams} />
+          )}
         </div>
 
         {/* Dual Views 2D */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-[350px]">
           {/* Top View */}
           <div className="bg-white p-2 rounded-xl shadow-sm border border-gray-100 relative overflow-hidden">
-            <Stair2DPlant type={type} params={result?.params || params} />
+            <Stair2DPlant
+              type={type}
+              params={liveParams}
+              poolShape={poolShape}
+              poolDims={poolDims}
+            />
           </div>
 
           {/* Side View */}
           <div className="bg-white p-2 rounded-xl shadow-sm border border-gray-100 relative overflow-hidden">
-            <Stair2DSide type={type} params={result?.params || params} />
+            <Stair2DSide type={type} params={liveParams} />
           </div>
         </div>
 

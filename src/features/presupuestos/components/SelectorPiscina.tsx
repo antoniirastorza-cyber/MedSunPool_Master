@@ -3,21 +3,16 @@ import { usePresupuestos } from '../context/PresupuestosContext';
 import { calcularMetrosPiscina } from '../services/presupuestosService';
 import { Dimensiones } from '../types/presupuestos';
 // Importamos tipos y servicios reales del proyecto
-import { Box, Calculator, Settings } from 'lucide-react';
+import { Box, Calculator } from 'lucide-react';
 import { getPiscinas } from '../../../services/piscinasEstandarService';
 import { PiscinaEstandar } from '../../../types';
 import { normalizePoolDimensions } from '../utils/presupuestoAdapter';
-import ConfiguradorPro from './configurador/ConfiguradorPro';
 import PiscinaConfigurator from './configurador/PiscinaConfigurator';
 
 const SelectorPiscina: React.FC = () => {
   const { currentPresupuesto, updatePiscina, nextStep, prevStep } = usePresupuestos();
 
-  // "tipo" ahora maneja internamente 'estandar' | 'personalizada' (calc) | 'configurador' (3d)
-  // Aunque para el presupuesto 'configurador' se guardará como 'personalizada'
-  const [activeTab, setActiveTab] = useState<'estandar' | 'calculadora' | 'configurador'>(
-    'estandar'
-  );
+  const [activeTab, setActiveTab] = useState<'estandar' | 'calculadora'>('estandar');
 
   //Sincronizar tab inicial si ya había selección
   useEffect(() => {
@@ -157,18 +152,7 @@ const SelectorPiscina: React.FC = () => {
           }`}
         >
           <Calculator size={18} />
-          Calculadora Pro
-        </button>
-        <button
-          onClick={() => setActiveTab('configurador')}
-          className={`px-4 py-2 rounded-lg font-medium transition-all flex items-center gap-2 ${
-            activeTab === 'configurador'
-              ? 'bg-white text-violet-600 shadow-sm ring-1 ring-violet-200'
-              : 'text-gray-500 hover:text-violet-600'
-          }`}
-        >
-          <Settings size={18} />
-          Configurador 3D (Beta)
+          Diseño a Medida
         </button>
       </div>
 
@@ -226,38 +210,39 @@ const SelectorPiscina: React.FC = () => {
             />
           </div>
         )}
-
-        {activeTab === 'configurador' && (
-          <div className="animate-fade-in border-4 border-violet-100 rounded-xl p-2">
-            <ConfiguradorPro
-              initialData={{
-                forma: currentPresupuesto.piscina?.forma,
-                dimensiones: dims,
-              }}
-              recubrimiento={currentPresupuesto.recubrimiento}
-              impermeabilizacion={currentPresupuesto.impermeabilizacion}
-              coronacion={currentPresupuesto.coronacion}
-              escalera={currentPresupuesto.escalera}
-              onSave={handleConfigSave}
-            />
-          </div>
-        )}
       </div>
 
-      {/* Resumen Tiempo Real (Solo visible en Estándar o Calculadora si queremos, o siempre) */}
-      {/* En configurador ya tenemos métricas visuales, pero mantenemos resumen abajo para coherencia */}
+      {/* Resumen Tiempo Real */}
       <div className="grid grid-cols-3 gap-4 mb-8 text-center border-t border-gray-100 pt-6">
         <div className="bg-blue-50 p-4 rounded-lg">
           <p className="text-xs text-blue-500 uppercase font-bold tracking-wider">Superficie</p>
-          <p className="text-2xl font-bold text-gray-800">{metricas.metrosCuadrados} m²</p>
+          <p className="text-2xl font-bold text-gray-800">
+            {metricas.metrosCuadrados.toLocaleString('es-ES', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}{' '}
+            m²
+          </p>
         </div>
         <div className="bg-blue-50 p-4 rounded-lg">
           <p className="text-xs text-blue-500 uppercase font-bold tracking-wider">Perímetro</p>
-          <p className="text-2xl font-bold text-gray-800">{metricas.metrosLineales} m</p>
+          <p className="text-2xl font-bold text-gray-800">
+            {metricas.metrosLineales.toLocaleString('es-ES', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}{' '}
+            m
+          </p>
         </div>
         <div className="bg-blue-50 p-4 rounded-lg">
           <p className="text-xs text-blue-500 uppercase font-bold tracking-wider">Volumen</p>
-          <p className="text-2xl font-bold text-gray-800">{metricas.volumen} m³</p>
+          <p className="text-2xl font-bold text-gray-800">
+            {metricas.volumen.toLocaleString('es-ES', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}{' '}
+            m³
+          </p>
         </div>
       </div>
 

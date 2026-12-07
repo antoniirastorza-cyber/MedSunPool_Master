@@ -1,37 +1,57 @@
 import React, { useMemo } from 'react';
+import { PoolDimensions as PoolDimensions3D } from '../../features/presupuestos/components/scene/types';
+import {
+  buildCenteredPoolSvgPath,
+  intersectContourHorizontal,
+  intersectContourVertical,
+} from '../../features/presupuestos/utils/pool3DGeometry';
 import { StairParams, StairType } from '../../types/stairs';
 
 interface Stair2DPlantProps {
   type: StairType;
   params: StairParams;
+  poolShape?: string;
+  poolDims?: Partial<PoolDimensions3D> | null;
 }
 
-const Stair2DPlant: React.FC<Stair2DPlantProps> = ({ type, params }) => {
-  if (type === 'inox') {
-    return (
-      <div className="h-full flex items-center justify-center text-gray-400 text-sm italic">
-        Vista planta no disponible para INOX
-      </div>
-    );
-  }
-
-  const poolL = params.poolDimensions?.length || 8;
-  const poolW = params.poolDimensions?.width || 4;
+const Stair2DPlant: React.FC<Stair2DPlantProps> = ({ type, params, poolShape, poolDims }) => {
+  const poolL = poolDims?.largo || params.poolDimensions?.length || 8;
+  const poolW = poolDims?.ancho || params.poolDimensions?.width || 4;
   const poolSide = params.poolSide || 'south';
   const position = params.position || 'center';
 
+  const effectiveDims = useMemo<Partial<PoolDimensions3D>>(
+    () => ({
+      largo: poolL,
+      ancho: poolW,
+      profundidadMin: poolDims?.profundidadMin ?? params.poolDimensions?.depth ?? 1.2,
+      profundidadMax: poolDims?.profundidadMax ?? params.poolDimensions?.depth ?? 1.6,
+      ...(poolDims || {}),
+    }),
+    [poolDims, poolL, poolW, params.poolDimensions?.depth]
+  );
+
+  const { svgPath, contour } = useMemo(
+    () => buildCenteredPoolSvgPath(poolShape || 'rectangular', effectiveDims, true),
+    [poolShape, effectiveDims]
+  );
+
+  const boundL = contour.bounds.width || poolL;
+  const boundW = contour.bounds.height || poolW;
+
   const scale = 20; // 1m = 20px
-  const padding = 50;
+  const padding = 55;
 
   // Canvas Dimensions
-  const canvasW = poolL * scale + padding * 2;
-  const canvasH = poolW * scale + padding * 2;
+  const canvasW = boundL * scale + padding * 2;
+  const canvasH = boundW * scale + padding * 2;
+  const centerX = canvasW / 2;
+  const centerY = canvasH / 2;
 
-  // Pool Top-Left Origin in Canvas
-  const PX = padding;
-  const PY = padding;
-  const PL_px = poolL * scale;
-  const PW_px = poolW * scale;
+  const PL_px = boundL * scale;
+  const PW_px = boundW * scale;
+  const PX = centerX - PL_px / 2;
+  const PY = centerY - PW_px / 2;
 
   // --- STAIR DIMENSIONS ---
   let stairLen = type === 'interior_circular' ? params.diametro || 2 : params.largoEscalones || 2;
@@ -44,8 +64,6 @@ const Stair2DPlant: React.FC<Stair2DPlantProps> = ({ type, params }) => {
   if (type === 'exterior') {
     const isCorner = position === 'corner_left' || position === 'corner_right';
     const stairWidth = params.largoEscalones || 2;
-
-    // Parallel Dimension (Along Wall).
     const defaultPar = isCorner ? totalRun : stairWidth;
     stairLen = params.exteriorBoxWidth || defaultPar;
   }
@@ -54,72 +72,63 @@ const Stair2DPlant: React.FC<Stair2DPlantProps> = ({ type, params }) => {
   const treadDepthPx = treadDepth * scale;
   const totalDepthPx = totalRun * scale;
 
-  // Calculate TRANSFORM for the Stair Group
+  // Calculate TRANSFORM anchored to the REAL pool contour edge
   const { x, y, rot } = useMemo(() => {
-    let anchorX = 0;
-    let anchorY = 0;
-    let rotation = 0; // Degrees
+    const svgPts = contour.contour.map(p => ({ x: p.x, y: -p.y }));
+    const minSvgX = contour.bounds.minX;
+    const maxSvgX = contour.bounds.maxX;
+    const minSvgY = -contour.bounds.maxY; // top (Norte)
+    const maxSvgY = -contour.bounds.minY; // bottom (Sur)
 
-    // Base Anchor (Center of the specific wall)
+    const wallSpanMeters = poolSide === 'north' || poolSide === 'south' ? boundL : boundW;
+    const offsetMeters =
+      position === 'corner_left'
+        ? type === 'interior_circular'
+          ? wallSpanMeters / 2 - 0.1
+          : Math.max(0, wallSpanMeters / 2 - stairLen / 2)
+        : position === 'corner_right'
+          ? type === 'interior_circular'
+            ? -wallSpanMeters / 2 + 0.1
+            : -Math.max(0, wallSpanMeters / 2 - stairLen / 2)
+          : 0;
+
+    let wx = 0;
+    let wy = 0;
+    let rotation = 0;
+
     if (poolSide === 'north') {
-      anchorX = PX + PL_px / 2;
-      anchorY = PY;
+      wx = offsetMeters;
+      wy = intersectContourVertical(svgPts, wx, 'minY') ?? minSvgY;
       rotation = 0;
     } else if (poolSide === 'south') {
-      anchorX = PX + PL_px / 2;
-      anchorY = PY + PW_px;
+      wx = -offsetMeters;
+      wy = intersectContourVertical(svgPts, wx, 'maxY') ?? maxSvgY;
       rotation = 180;
     } else if (poolSide === 'east') {
-      anchorX = PX + PL_px;
-      anchorY = PY + PW_px / 2;
+      wy = offsetMeters;
+      wx = intersectContourHorizontal(svgPts, wy, 'maxX') ?? maxSvgX;
       rotation = 90;
-    } else if (poolSide === 'west') {
-      anchorX = PX;
-      anchorY = PY + PW_px / 2;
+    } else {
+      // 'west'
+      wy = -offsetMeters;
+      wx = intersectContourHorizontal(svgPts, wy, 'minX') ?? minSvgX;
       rotation = 270;
     }
 
-    // Apply Offset for Corners
-    const wallLengthPx = poolSide === 'north' || poolSide === 'south' ? PL_px : PW_px;
+    return {
+      x: centerX + wx * scale,
+      y: centerY + wy * scale,
+      rot: rotation,
+    };
+  }, [contour, poolSide, position, boundL, boundW, stairLen, type, centerX, centerY, scale]);
 
-    let offsetPx = 0;
-
-    if (position === 'corner_left') {
-      // Left means "Visual Left" -> Positive Offset (East for North Wall).
-      if (type === 'interior_circular') {
-        offsetPx = wallLengthPx / 2;
-      } else {
-        offsetPx = wallLengthPx / 2 - stairLenPx / 2;
-      }
-    } else if (position === 'corner_right') {
-      // Right means "Visual Right" -> Negative Offset (West for North Wall).
-      if (type === 'interior_circular') {
-        offsetPx = -wallLengthPx / 2;
-      } else {
-        offsetPx = -wallLengthPx / 2 + stairLenPx / 2;
-      }
-    }
-
-    // Translate Local X Offset to Global deltas
-    let dx = 0;
-    let dy = 0;
-
-    if (rotation === 0) {
-      dx = offsetPx;
-      dy = 0;
-    } else if (rotation === 90) {
-      dx = 0;
-      dy = offsetPx;
-    } else if (rotation === 180) {
-      dx = -offsetPx; // 180 flips X axis direction
-      dy = 0;
-    } else if (rotation === 270) {
-      dx = 0;
-      dy = -offsetPx;
-    }
-
-    return { x: anchorX + dx, y: anchorY + dy, rot: rotation };
-  }, [poolSide, position, PX, PY, PL_px, PW_px, stairLenPx, type]);
+  if (type === 'inox') {
+    return (
+      <div className="h-full flex items-center justify-center text-gray-400 text-sm italic">
+        Vista planta no disponible para INOX
+      </div>
+    );
+  }
 
   // RENDER CONTENT
   const renderContent = () => {
@@ -306,16 +315,16 @@ const Stair2DPlant: React.FC<Stair2DPlantProps> = ({ type, params }) => {
             </pattern>
           </defs>
 
-          {/* Pool Body */}
-          <rect
-            x={PX}
-            y={PY}
-            width={PL_px}
-            height={PW_px}
-            fill="url(#waterPattern)"
-            stroke="#006064"
-            strokeWidth="2"
-          />
+          {/* Pool Body (contorno real según forma elegida) */}
+          <g transform={`translate(${centerX}, ${centerY}) scale(${scale})`}>
+            <path
+              d={svgPath}
+              fill="url(#waterPattern)"
+              stroke="#006064"
+              strokeWidth="2"
+              vectorEffect="non-scaling-stroke"
+            />
+          </g>
 
           {/* Simple Walls Indicators */}
           <text x={PX + PL_px / 2} y={PY - 10} textAnchor="middle" fontSize="10" fill="#999">

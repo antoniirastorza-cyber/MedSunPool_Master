@@ -158,8 +158,13 @@ export const iluminacionService = {
     }
     if (!sistema) return null;
 
+    const precioPorFoco = Number(sistema.precio_por_foco ?? (sistema as any).precio ?? 0) || 0;
+    const potenciaUnitariaW = Number(sistema.potencia_w ?? 18) || 18;
+    const margenInstalacion = Number(config.margen_instalacion_porcentaje ?? 15) || 0;
+    const ivaPorcentaje = Number(config.iva_porcentaje ?? 21) || 0;
+
     // 5. Calcular potencia total
-    const potenciaTotal = cantidadFocos * sistema.potencia_w;
+    const potenciaTotal = cantidadFocos * potenciaUnitariaW;
 
     // 6. Seleccionar transformador
     const transformadorId = iluminacionService.seleccionarTransformador(
@@ -181,9 +186,9 @@ export const iluminacionService = {
         gama: sistema.gama,
         cantidad_calculada: superficie / 15,
         cantidad_seleccionada: cantidadFocos,
-        potencia_unitaria_w: sistema.potencia_w,
-        precio_por_foco: sistema.precio_por_foco,
-        subtotal: cantidadFocos * sistema.precio_por_foco,
+        potencia_unitaria_w: potenciaUnitariaW,
+        precio_por_foco: precioPorFoco,
+        subtotal: cantidadFocos * precioPorFoco,
       },
 
       componentes_auxiliares: [],
@@ -193,10 +198,10 @@ export const iluminacionService = {
         coste_auxiliares_obligatorios: 0,
         coste_auxiliares_opcionales: 0,
         subtotal_componentes: 0,
-        margen_instalacion_porcentaje: config.margen_instalacion_porcentaje,
+        margen_instalacion_porcentaje: margenInstalacion,
         coste_instalacion: 0,
         coste_total_sin_iva: 0,
-        iva_porcentaje: config.iva_porcentaje,
+        iva_porcentaje: ivaPorcentaje,
         iva: 0,
         coste_total_con_iva: 0,
       },
@@ -208,69 +213,76 @@ export const iluminacionService = {
     // Transformador
     const transformador = auxiliares.find(a => a.id === transformadorId);
     if (transformador) {
+      const precioTrans = Number(transformador.precio ?? 0) || 0;
       linea.componentes_auxiliares.push({
         id: transformador.id,
         nombre: transformador.nombre,
-        precio: transformador.precio,
+        precio: precioTrans,
         cantidad: 1,
         obligatorio: true,
-        subtotal: transformador.precio,
+        subtotal: precioTrans,
       });
     }
 
     // Protector diferencial
     const protector = auxiliares.find(a => a.tipo === 'protector_diferencial');
     if (protector) {
+      const precioProt = Number(protector.precio ?? 0) || 0;
       linea.componentes_auxiliares.push({
         id: protector.id,
         nombre: protector.nombre,
-        precio: protector.precio,
+        precio: precioProt,
         cantidad: 1,
         obligatorio: true,
-        subtotal: protector.precio,
+        subtotal: precioProt,
       });
     }
 
     // Cable
     const cable = auxiliares.find(a => a.tipo === 'cable');
-    if (cable && cable.precio_por_metro) {
-      linea.componentes_auxiliares.push({
-        id: cable.id,
-        nombre: cable.nombre,
-        precio: cable.precio_por_metro * metrosCable,
-        cantidad: 1,
-        metros: metrosCable,
-        obligatorio: true,
-        subtotal: cable.precio_por_metro * metrosCable,
-      });
+    if (cable) {
+      const precioMetro = Number(cable.precio_por_metro ?? cable.precio ?? 0) || 0;
+      if (precioMetro > 0) {
+        const subtotalCable = precioMetro * metrosCable;
+        linea.componentes_auxiliares.push({
+          id: cable.id,
+          nombre: cable.nombre,
+          precio: subtotalCable,
+          cantidad: 1,
+          metros: metrosCable,
+          obligatorio: true,
+          subtotal: subtotalCable,
+        });
+      }
     }
 
     // Caja conexiones
     const caja = auxiliares.find(a => a.tipo === 'caja_conexiones');
     if (caja) {
+      const precioCaja = Number(caja.precio ?? 0) || 0;
       linea.componentes_auxiliares.push({
         id: caja.id,
         nombre: caja.nombre,
-        precio: caja.precio,
+        precio: precioCaja,
         cantidad: 1,
         obligatorio: true,
-        subtotal: caja.precio,
+        subtotal: precioCaja,
       });
     }
 
     // 9. Calcular totales
-    const costeFocos = linea.focos_led.subtotal;
+    const costeFocos = Number(linea.focos_led.subtotal) || 0;
     const costeObligatorios = linea.componentes_auxiliares
       .filter(c => c.obligatorio)
-      .reduce((acc, c) => acc + c.subtotal, 0);
+      .reduce((acc, c) => acc + (Number(c.subtotal) || 0), 0);
     const costeOpcionales = linea.componentes_auxiliares
       .filter(c => c.opcional && c.seleccionado)
-      .reduce((acc, c) => acc + c.subtotal, 0);
+      .reduce((acc, c) => acc + (Number(c.subtotal) || 0), 0);
 
     const subtotalComponentes = costeFocos + costeObligatorios + costeOpcionales;
-    const costeInstalacion = subtotalComponentes * (config.margen_instalacion_porcentaje / 100);
+    const costeInstalacion = subtotalComponentes * (margenInstalacion / 100);
     const costeSinIva = subtotalComponentes + costeInstalacion;
-    const iva = costeSinIva * (config.iva_porcentaje / 100);
+    const iva = costeSinIva * (ivaPorcentaje / 100);
     const costeConIva = costeSinIva + iva;
 
     // Consumo estimado (horas anuales aprox: 4h/día × 180 días = 720h)
@@ -282,10 +294,10 @@ export const iluminacionService = {
       coste_auxiliares_obligatorios: costeObligatorios,
       coste_auxiliares_opcionales: costeOpcionales,
       subtotal_componentes: subtotalComponentes,
-      margen_instalacion_porcentaje: config.margen_instalacion_porcentaje,
+      margen_instalacion_porcentaje: margenInstalacion,
       coste_instalacion: costeInstalacion,
       coste_total_sin_iva: costeSinIva,
-      iva_porcentaje: config.iva_porcentaje,
+      iva_porcentaje: ivaPorcentaje,
       iva: iva,
       coste_total_con_iva: costeConIva,
       consumo_estimado_anual_kwh: Math.round(consumoAnual),

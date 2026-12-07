@@ -398,6 +398,7 @@ const PoolScene: React.FC<PoolSceneProps> = ({
           escalera={escalera}
           bounds={geometries.contourData.bounds}
           dims={geometries.dims}
+          contour={geometries.contourData.contour}
           coatingDesc={coatingDesc}
           copingDesc={copingDesc}
           coatingTexture={coatingTexture}
@@ -410,6 +411,7 @@ const PoolScene: React.FC<PoolSceneProps> = ({
             hidraulica={hidraulica}
             bounds={geometries.contourData.bounds}
             dims={geometries.dims}
+            contour={geometries.contourData.contour}
           />
         )}
 

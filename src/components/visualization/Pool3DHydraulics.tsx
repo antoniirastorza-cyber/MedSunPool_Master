@@ -16,6 +16,7 @@ interface Pool3DHydraulicsProps {
   hidraulica: HidraulicaCalculo;
   bounds: PoolBounds2D;
   dims: SanitizedPoolDims3D;
+  contour?: ReadonlyArray<{ x: number; y: number }>;
 }
 
 const Y_SKIMMER = -0.42;
@@ -94,10 +95,11 @@ export const Pool3DHydraulics: React.FC<Pool3DHydraulicsProps> = ({
   hidraulica,
   bounds,
   dims,
+  contour,
 }) => {
   const layout = useMemo(
-    () => computeHydraulicLayout2D(bounds, hidraulica),
-    [bounds, hidraulica]
+    () => computeHydraulicLayout2D(bounds, hidraulica, contour),
+    [bounds, hidraulica, contour]
   );
 
   const aspRadius = hidraulica.diametroAspiracionMm === 63 ? 0.036 : 0.028;

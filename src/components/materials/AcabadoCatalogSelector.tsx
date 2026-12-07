@@ -97,6 +97,11 @@ function getSwatchStyle(item: AcabadoSelectableItem): React.CSSProperties {
         `,
         backgroundSize: '36px 18px, 36px 18px, 100% 100%',
       };
+    case 'pintura':
+      return {
+        backgroundColor: base,
+        backgroundImage: `linear-gradient(155deg, ${base} 0%, ${sec} 100%)`,
+      };
     case 'liner':
     default:
       return {

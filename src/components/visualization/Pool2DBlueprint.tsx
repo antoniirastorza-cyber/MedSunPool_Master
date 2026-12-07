@@ -22,10 +22,16 @@ const Pool2DBlueprint: React.FC<Props> = ({ shape, dims, hidraulica }) => {
     [shape, dims]
   );
 
-  const layout = useMemo(
-    () => (hidraulica ? computeHydraulicLayout2D(contour.bounds, hidraulica) : null),
-    [contour.bounds, hidraulica]
-  );
+  const layout = useMemo(() => {
+    if (!hidraulica) return null;
+    const svgContour = contour.contour.map(p => ({ x: p.x, y: -p.y }));
+    const svgBounds = {
+      ...contour.bounds,
+      minY: -contour.bounds.maxY,
+      maxY: -contour.bounds.minY,
+    };
+    return computeHydraulicLayout2D(svgBounds, hidraulica, svgContour);
+  }, [contour, hidraulica]);
 
   const L = contour.bounds.width;
   const W = contour.bounds.height;

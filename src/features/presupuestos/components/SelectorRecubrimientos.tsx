@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import AcabadoCatalogSelector from '../../../components/materials/AcabadoCatalogSelector';
 import Pool3DUnifiedViewer from '../../../components/visualization/Pool3DUnifiedViewer';
 import {
@@ -9,6 +9,8 @@ import { getRecubrimientos } from '../../../services/materialesService';
 import { ImpermeabilizacionBase, ImpermeabilizacionTipo } from '../../../types';
 import {
   AcabadoSelectableItem,
+  buildIsolatedAcabadoSelection,
+  getFamiliaLabel,
   normalizeAcabadosCatalog,
   toPresupuestoMaterial,
 } from '../../../utils/acabadosHelpers';
@@ -17,6 +19,38 @@ import { ImpermeabilizacionSeleccion } from '../types/presupuestos';
 
 const fmt = (n: number) =>
   n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const isPinturaSystem = (item: ImpermeabilizacionTipo): boolean => {
+  const key = `${item.tipo || ''} ${item.descripcion || ''}`.toLowerCase();
+  return key.includes('cloro') || key.includes('pintura') || key.includes('epox');
+};
+
+const toPinturaSelectableItems = (sistemas: ImpermeabilizacionTipo[]): AcabadoSelectableItem[] =>
+  sistemas.filter(isPinturaSystem).map((item, idx) => {
+    const key = `${item.tipo || ''} ${item.descripcion || ''}`.toLowerCase();
+    const isEpoxi = key.includes('epox');
+    const includesMalla = sistemaIncluyeMalla(item);
+    return {
+      id: `pintura_${item.id}`,
+      tipo: 'recubrimiento',
+      nombre: item.descripcion || (isEpoxi ? 'Pintura Epoxi Piscinas' : 'Pintura Clorocaucho'),
+      familia: 'pintura',
+      familiaLabel: getFamiliaLabel('pintura', 'recubrimiento'),
+      gama: isEpoxi || includesMalla ? 'Medio' : 'Básico',
+      precio: Number(item.precio_m2 || 28),
+      unidad: 'm2',
+      colorHex: isEpoxi ? '#0284c7' : '#38bdf8',
+      colorSecundarioHex: isEpoxi ? '#0369a1' : '#0ea5e9',
+      colorJuntaHex: isEpoxi ? '#075985' : '#0284c7',
+      aguaTinteHex: isEpoxi ? '#06b6d4' : '#38bdf8',
+      texturaTipo: 'pintura',
+      fabricante: item.espesor ? `Espesor ${item.espesor}` : 'Acabado continuo',
+      serie: item.durabilidad ? `Durabilidad ${item.durabilidad}` : 'Impermeabilizante',
+      orden: 900 + idx,
+    };
+  });
+
+const SELF_WATERPROOF_FAMILIES = new Set(['liner', 'microcemento', 'pintura']);
 
 const SelectorRecubrimientos: React.FC = () => {
   const {
@@ -65,23 +99,21 @@ const SelectorRecubrimientos: React.FC = () => {
     loadCatalog();
   }, [loadCatalog]);
 
-  const handleSelectSistemaIntegral = (item: ImpermeabilizacionTipo) => {
-    const incluyeMalla = sistemaIncluyeMalla(item);
-    const seleccion: ImpermeabilizacionSeleccion = {
-      id: item.id,
-      origen: 'impermeabilizaciones_tipos',
-      nombre: item.descripcion || item.tipo,
-      tipo: item.tipo,
-      espesor: item.espesor,
-      durabilidad: item.durabilidad,
-      instalacionDias: item.instalacion_dias,
-      precioM2: Number(item.precio_m2 || 0),
-      esAcabadoIntegral: true,
-      mallaIncluida: incluyeMalla,
-      mallaAdicional: incluyeMalla ? undefined : selectedImp?.mallaAdicional,
-    };
-    updateImpermeabilizacion(seleccion);
-  };
+  const pinturaItems = useMemo(() => toPinturaSelectableItems(sistemas), [sistemas]);
+  const allCoatings = useMemo(
+    () => [...recubrimientos, ...pinturaItems],
+    [recubrimientos, pinturaItems]
+  );
+
+  // Preseleccionar primer recubrimiento si aún no hay ninguno (coherente con tarjeta activa)
+  useEffect(() => {
+    if (loading || error) return;
+    if (!currentPresupuesto.recubrimiento && !selectedImp?.esAcabadoIntegral && allCoatings.length > 0) {
+      const first = buildIsolatedAcabadoSelection(allCoatings[0]);
+      updateRecubrimiento(toPresupuestoMaterial(first, first.formatoPiezaCm));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, error]);
 
   const handleSelectBase = (item: ImpermeabilizacionBase) => {
     const seleccion: ImpermeabilizacionSeleccion = {
@@ -117,14 +149,50 @@ const SelectorRecubrimientos: React.FC = () => {
 
   const handleSelectRecubrimiento = (item: AcabadoSelectableItem) => {
     updateRecubrimiento(toPresupuestoMaterial(item, item.formatoPiezaCm));
+
+    if (item.familia === 'pintura') {
+      const sysId = item.id.replace(/^pintura_/, '');
+      const sys = sistemas.find(s => s.id === sysId);
+      if (sys) {
+        const incluyeMalla = sistemaIncluyeMalla(sys);
+        updateImpermeabilizacion({
+          id: sys.id,
+          origen: 'impermeabilizaciones_tipos',
+          nombre: sys.descripcion || sys.tipo,
+          tipo: sys.tipo,
+          espesor: sys.espesor,
+          durabilidad: sys.durabilidad,
+          instalacionDias: sys.instalacion_dias,
+          precioM2: Number(sys.precio_m2 || 0),
+          esAcabadoIntegral: true,
+          mallaIncluida: incluyeMalla,
+          mallaAdicional: incluyeMalla ? undefined : selectedImp?.mallaAdicional,
+        });
+      }
+      return;
+    }
+
+    if (SELF_WATERPROOF_FAMILIES.has(item.familia)) {
+      // Liner o Microcemento: ya impermeabilizan por sí mismos al precio del acabado
+      if (selectedImp) {
+        updateImpermeabilizacion(undefined);
+      }
+      return;
+    }
+
+    // Gresite o Porcelánico: si antes había una impermeabilización integral, limpiarla para usar el acabado cerámico
+    if (selectedImp?.esAcabadoIntegral) {
+      updateImpermeabilizacion(undefined);
+    }
   };
 
-  const canContinue = Boolean(
-    selectedImp?.esAcabadoIntegral || selectedRecId
-  );
+  const activeFamilia = currentPresupuesto.recubrimiento?.familia || '';
+  const isSelfWaterproof =
+    SELF_WATERPROOF_FAMILIES.has(activeFamilia) || Boolean(selectedImp?.esAcabadoIntegral);
+  const canContinue = Boolean(selectedImp?.esAcabadoIntegral || selectedRecId);
 
   return (
-    <div className="max-w-6xl mx-auto space-y-10">
+    <div className="max-w-6xl mx-auto space-y-8">
       <div className="text-center">
         <h2 className="text-2xl font-bold text-gray-800 mb-2">
           Impermeabilización y Acabado Interior
@@ -166,197 +234,34 @@ const SelectorRecubrimientos: React.FC = () => {
           </button>
         </div>
       ) : (
-        <>
-          {/* BLOQUE 1: Sistemas Integrales (impermeabilizaciones_tipos) */}
-          <section className="space-y-4">
-            <div className="flex flex-wrap justify-between items-center gap-2">
+        <div className="space-y-8">
+          {/* BLOQUE 1: Selector único visual de acabados (sin repetición de familias) */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-lg font-bold text-gray-800">
-                  1. Sistemas de Impermeabilización Integral (Impermeabilización + Acabado)
+                  1. Elige el acabado y color del vaso
                 </h3>
                 <p className="text-xs text-gray-500">
-                  Catálogo <code>impermeabilizaciones_tipos</code>. Al elegir un sistema integral,
-                  sustituye al recubrimiento separado para evitar doble conteo.
+                  Selecciona la familia, gama y color real que verás aplicado en la piscina 3D.
                 </p>
               </div>
-              {selectedImp && (
-                <button
-                  type="button"
-                  onClick={() => updateImpermeabilizacion(undefined)}
-                  className="text-xs text-gray-500 hover:text-red-600 underline"
-                >
-                  Quitar impermeabilización
-                </button>
-              )}
-            </div>
-
-            {sistemas.length === 0 ? (
-              <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800">
-                No hay sistemas integrales disponibles en Firestore.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {sistemas.map(item => {
-                  const isSelected = selectedImp?.id === item.id;
-                  const incluyeMalla = sistemaIncluyeMalla(item);
-                  const totalSistema = item.precio_m2 * superficie;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handleSelectSistemaIntegral(item)}
-                      className={`p-4 rounded-xl border-2 text-left transition-all flex flex-col ${
-                        isSelected
-                          ? 'border-blue-600 bg-blue-50 shadow-md ring-1 ring-blue-500'
-                          : 'border-gray-200 bg-white hover:border-blue-300'
-                      }`}
-                    >
-                      <div className="flex justify-between items-start gap-2 mb-2">
-                        <span className="text-xs font-bold uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                          {item.tipo}
-                        </span>
-                        <span className="font-bold text-blue-900">{item.precio_m2} €/m²</span>
-                      </div>
-                      <h4 className="font-bold text-gray-800 text-sm mb-1">{item.descripcion}</h4>
-                      <p className="text-xs text-gray-500 mb-3">
-                        Espesor: {item.espesor} • Durabilidad: {item.durabilidad} •{' '}
-                        {item.instalacion_dias} días
-                      </p>
-                      {incluyeMalla && (
-                        <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded w-fit mb-2">
-                          ✓ Malla incluida ({item.grosor_malla})
-                        </span>
-                      )}
-                      <div className="mt-auto pt-2 border-t border-gray-100 flex justify-between items-center text-sm">
-                        <span className="text-gray-500">Total ({superficie.toFixed(1)} m²)</span>
-                        <span className="font-bold text-gray-900">{fmt(totalSistema)} €</span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Selector de Malla de Refuerzo */}
-            {selectedImp && mallas.length > 0 && (
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
-                <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
-                  <div>
-                    <h4 className="text-sm font-bold text-slate-800">Malla de Refuerzo</h4>
-                    {selectedImp.mallaIncluida ? (
-                      <p className="text-xs text-emerald-700 font-medium">
-                        El sistema elegido ya incluye malla de refuerzo (regla anti-doble-conteo
-                        activa).
-                      </p>
-                    ) : (
-                      <p className="text-xs text-slate-500">
-                        Opcional según soporte y acabado elegido.
-                      </p>
-                    )}
-                  </div>
-                  {!selectedImp.mallaIncluida && selectedImp.mallaAdicional && (
-                    <button
-                      type="button"
-                      onClick={() => handleSelectMalla(undefined)}
-                      className="text-xs text-red-600 underline"
-                    >
-                      Sin malla adicional
-                    </button>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {mallas.map(m => {
-                    const isMallaSelected = selectedImp.mallaAdicional?.id === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        disabled={selectedImp.mallaIncluida}
-                        onClick={() => handleSelectMalla(m)}
-                        className={`p-3 rounded-lg border text-left transition-all flex justify-between items-center ${
-                          selectedImp.mallaIncluida
-                            ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
-                            : isMallaSelected
-                              ? 'bg-blue-50 border-blue-500 text-blue-900 font-semibold'
-                              : 'bg-white border-gray-200 hover:border-blue-300'
-                        }`}
-                      >
-                        <div>
-                          <div className="text-sm font-semibold">{m.descripcion}</div>
-                          <div className="text-xs opacity-75">{m.grosor_malla}</div>
-                        </div>
-                        <div className="text-right text-sm font-bold">
-                          +{m.precio_m2} €/m²
-                          <div className="text-xs font-normal">
-                            ({fmt(m.precio_m2 * superficie)} €)
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* BLOQUE 2: Impermeabilización base previa a revestimiento (impermeabilizaciones) */}
-          {bases.length > 0 && (
-            <section className="space-y-3">
-              <h3 className="text-lg font-bold text-gray-800">
-                2. Impermeabilización Base (combinable con recubrimiento del catálogo)
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {bases.map(base => {
-                  const isSelected = selectedImp?.id === base.id;
-                  return (
-                    <button
-                      key={base.id}
-                      type="button"
-                      onClick={() => handleSelectBase(base)}
-                      className={`p-4 rounded-xl border-2 text-left transition-all flex justify-between items-center ${
-                        isSelected
-                          ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-500'
-                          : 'border-gray-200 bg-white hover:border-blue-300'
-                      }`}
-                    >
-                      <div>
-                        <div className="font-bold text-gray-800">{base.nombre}</div>
-                        <div className="text-xs text-gray-500">
-                          {base.descripcion} • Espesor {base.espesor}
-                        </div>
-                      </div>
-                      <div className="text-right font-bold text-blue-900">
-                        {base.precio_m2} €/m²
-                        <div className="text-xs font-normal text-gray-500">
-                          {fmt(base.precio_m2 * superficie)} €
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* BLOQUE 3: Catálogo de Recubrimientos */}
-          <section className="space-y-4">
-            <div>
-              <h3 className="text-lg font-bold text-gray-800">
-                3. Catálogo de Recubrimientos del Vaso
-              </h3>
-              {desglose.recubrimientoIncluidoEnImpermeabilizacion && (
-                <div className="mt-2 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-xs font-medium">
-                  ✓ Has seleccionado un sistema de impermeabilización integral ({selectedImp?.nombre}
-                  ). El recubrimiento separado no se sumará para evitar doble cobro sobre los{' '}
-                  {superficie.toFixed(2)} m².
-                </div>
+              {currentPresupuesto.recubrimiento && (
+                <span className="text-xs font-bold text-navy bg-slate-100 px-3 py-1 rounded-full">
+                  {currentPresupuesto.recubrimiento.nombre} ·{' '}
+                  {fmt(
+                    selectedImp?.esAcabadoIntegral
+                      ? selectedImp.precioM2
+                      : currentPresupuesto.recubrimiento.precio
+                  )}{' '}
+                  €/m²
+                </span>
               )}
             </div>
 
             <AcabadoCatalogSelector
               tipo="recubrimiento"
-              items={recubrimientos}
+              items={allCoatings}
               selectedId={selectedRecId}
               selectedFormato={currentPresupuesto.recubrimiento?.formatoPiezaCm}
               onFormatoChange={formato => {
@@ -372,7 +277,152 @@ const SelectorRecubrimientos: React.FC = () => {
               incluidoEnImpermeabilizacion={desglose.recubrimientoIncluidoEnImpermeabilizacion}
             />
           </section>
-        </>
+
+          {/* BLOQUE 2: Impermeabilización estructural inteligente según el acabado elegido */}
+          <section className="space-y-4">
+            <h3 className="text-lg font-bold text-gray-800">
+              2. Impermeabilización estructural del vaso
+            </h3>
+
+            {isSelfWaterproof ? (
+              <div className="space-y-4">
+                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-bold text-emerald-900">
+                      ✓ Impermeabilización integral incluida en este acabado (sin doble coste)
+                    </div>
+                    <p className="text-xs text-emerald-700 mt-1">
+                      Al tratarse de un sistema continuo impermeable (
+                      {activeFamilia
+                        ? getFamiliaLabel(activeFamilia, 'recubrimiento')
+                        : selectedImp?.nombre || 'Impermeabilización integral'}
+                      ), no requiere lámina adicional ni se duplica en el presupuesto.
+                    </p>
+                  </div>
+                  {selectedImp?.mallaIncluida && (
+                    <span className="text-[11px] font-bold text-emerald-800 bg-white border border-emerald-200 px-2.5 py-1 rounded-lg whitespace-nowrap">
+                      ✓ Malla incluida
+                    </span>
+                  )}
+                </div>
+
+                {selectedImp && !selectedImp.mallaIncluida && mallas.length > 0 && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-bold text-slate-800">
+                          Malla de refuerzo opcional
+                        </h4>
+                        <p className="text-xs text-slate-500">
+                          Recomendada si el soporte presenta microfisuras.
+                        </p>
+                      </div>
+                      {selectedImp.mallaAdicional && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectMalla(undefined)}
+                          className="text-xs text-red-600 underline"
+                        >
+                          Sin malla adicional
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {mallas.map(m => {
+                        const isMallaSelected = selectedImp.mallaAdicional?.id === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => handleSelectMalla(m)}
+                            className={`p-3 rounded-lg border text-left transition-all flex justify-between items-center ${
+                              isMallaSelected
+                                ? 'bg-blue-50 border-blue-500 text-blue-900 font-semibold'
+                                : 'bg-white border-gray-200 hover:border-blue-300'
+                            }`}
+                          >
+                            <div>
+                              <div className="text-sm font-semibold">{m.descripcion}</div>
+                              <div className="text-xs opacity-75">{m.grosor_malla}</div>
+                            </div>
+                            <div className="text-right text-sm font-bold">
+                              +{m.precio_m2} €/m²
+                              <div className="text-xs font-normal">
+                                ({fmt(m.precio_m2 * superficie)} €)
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-xs text-gray-500">
+                  Los acabados cerámicos (Gresite y Porcelánico) permiten añadir una capa previa de
+                  impermeabilización estructural sobre el vaso.
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => updateImpermeabilizacion(undefined)}
+                    className={`p-4 rounded-xl border-2 text-left transition-all flex flex-col justify-between ${
+                      !selectedImp
+                        ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-500'
+                        : 'border-gray-200 bg-white hover:border-blue-300'
+                    }`}
+                  >
+                    <div>
+                      <div className="font-bold text-gray-800 text-sm">
+                        Sin impermeabilización adicional
+                      </div>
+                      <div className="text-xs text-gray-500 mt-1">
+                        Vaso gunitado estándar con acabado cerámico directo.
+                      </div>
+                    </div>
+                    <div className="mt-3 text-right font-bold text-slate-700 text-sm">
+                      0,00 €/m²
+                    </div>
+                  </button>
+
+                  {bases.map(base => {
+                    const isSelected = selectedImp?.id === base.id;
+                    return (
+                      <button
+                        key={base.id}
+                        type="button"
+                        onClick={() => handleSelectBase(base)}
+                        className={`p-4 rounded-xl border-2 text-left transition-all flex flex-col justify-between ${
+                          isSelected
+                            ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-500'
+                            : 'border-gray-200 bg-white hover:border-blue-300'
+                        }`}
+                      >
+                        <div>
+                          <div className="font-bold text-gray-800 text-sm">{base.nombre}</div>
+                          <div className="text-xs text-gray-500 mt-1">
+                            {base.descripcion}
+                            {base.espesor ? ` • Espesor ${base.espesor}` : ''}
+                          </div>
+                        </div>
+                        <div className="mt-3 flex items-baseline justify-between pt-2 border-t border-slate-100">
+                          <span className="text-xs text-gray-500">
+                            {fmt(base.precio_m2 * superficie)} €
+                          </span>
+                          <span className="font-bold text-blue-900 text-sm">
+                            {base.precio_m2} €/m²
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
       )}
 
       <div className="flex justify-between mt-8 border-t border-gray-100 pt-6">

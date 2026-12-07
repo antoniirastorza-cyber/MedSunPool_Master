@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Activity, Circle, Columns, Layers, Magnet, MousePointer2, Square, Triangle, Zap, Droplets, RotateCcw } from 'lucide-react';
+import { Activity } from 'lucide-react';
 import Pool2DBlueprint from '../../../../components/visualization/Pool2DBlueprint';
 import Pool3DViewer from '../../../../components/visualization/Pool3DViewerFinal';
+import PoolShapeIcon from '../../../../components/visualization/PoolShapeIcon';
 import { Piscina, Escalera, ImpermeabilizacionSeleccion, Material } from '../../types/presupuestos';
 import { FIELD_METADATA, PoolDimensions, PoolShapeType, SHAPE_FIELDS } from '../scene/types';
 import {
@@ -69,9 +70,25 @@ const PiscinaConfigurator: React.FC<PiscinaConfiguratorProps> = ({
     });
   };
 
-  const renderShapeButton = (s: PoolShapeType, label: string, Icon: any) => (
-    <button key={s} onClick={() => handleShapeChange(s)} className={`p-2 border rounded-lg flex flex-col items-center justify-center text-xs h-20 transition-all ${shape === s ? 'border-blue-600 bg-blue-50 text-blue-700 ring-2 ring-blue-200' : 'bg-white hover:border-blue-300 text-gray-600'}`}>
-      <Icon size={20} className="mb-2 opacity-80" /> <span className="text-center leading-tight">{label}</span>
+  const fmt2 = (val: number) =>
+    (Number.isFinite(val) ? val : 0).toLocaleString('es-ES', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
+  const renderShapeButton = (s: PoolShapeType, label: string) => (
+    <button
+      key={s}
+      type="button"
+      onClick={() => handleShapeChange(s)}
+      className={`p-2 border rounded-xl flex flex-col items-center justify-center text-xs h-20 transition-all ${
+        shape === s
+          ? 'border-blue-600 bg-blue-50 text-blue-700 ring-2 ring-blue-200'
+          : 'bg-white border-slate-200 hover:border-blue-300 text-slate-600'
+      }`}
+    >
+      <PoolShapeIcon shape={s} size={26} className="mb-1.5" />
+      <span className="text-center leading-tight font-medium">{label}</span>
     </button>
   );
 
@@ -83,21 +100,21 @@ const PiscinaConfigurator: React.FC<PiscinaConfiguratorProps> = ({
             <span className="bg-blue-100 text-blue-700 w-6 h-6 rounded-full flex items-center justify-center text-xs">1</span>
             Selecciona la Forma
           </h3>
-          <div className="grid grid-cols-3 gap-3">
-            {renderShapeButton('rectangular', 'Rectangular', Square)}
-            {renderShapeButton('cuadrada', 'Cuadrada', Square)}
-            {renderShapeButton('l_shape', 'Forma L', Layers)}
-            {renderShapeButton('forma_t', 'Forma T', Columns)}
-            {renderShapeButton('u_shape', 'Forma U', Magnet)}
-            {renderShapeButton('circular', 'Circular', Circle)}
-            {renderShapeButton('ovalada', 'Ovalada', Circle)}
-            {renderShapeButton('rinon', 'Riñón', MousePointer2)}
-            {renderShapeButton('triangulo', 'Triángulo', Triangle)}
-            {renderShapeButton('romana', 'Romana', Activity)}
-            {renderShapeButton('grecian', 'Grecian', Activity)}
-            {renderShapeButton('teardrop', 'Lágrima', Droplets)}
-            {renderShapeButton('yin_yang', 'Yin Yang', Zap)}
-            {renderShapeButton('eight', 'Forma 8', RotateCcw)}
+          <div className="grid grid-cols-3 gap-2.5">
+            {renderShapeButton('rectangular', 'Rectangular')}
+            {renderShapeButton('cuadrada', 'Cuadrada')}
+            {renderShapeButton('l_shape', 'Forma L')}
+            {renderShapeButton('forma_t', 'Forma T')}
+            {renderShapeButton('u_shape', 'Forma U')}
+            {renderShapeButton('circular', 'Circular')}
+            {renderShapeButton('ovalada', 'Ovalada')}
+            {renderShapeButton('rinon', 'Riñón')}
+            {renderShapeButton('triangulo', 'Triángulo')}
+            {renderShapeButton('romana', 'Romana')}
+            {renderShapeButton('grecian', 'Griega')}
+            {renderShapeButton('teardrop', 'Lágrima')}
+            {renderShapeButton('yin_yang', 'Yin Yang')}
+            {renderShapeButton('eight', 'Forma 8')}
           </div>
         </div>
 
@@ -198,9 +215,9 @@ const PiscinaConfigurator: React.FC<PiscinaConfiguratorProps> = ({
           </div>
           <div className="w-1/2 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl border border-blue-100 p-6 flex flex-col justify-center gap-4 relative shadow-sm">
              <h4 className="text-xs font-bold text-blue-800 uppercase tracking-widest border-b border-blue-200 pb-2 mb-2">Estimación</h4>
-             <div className="flex justify-between items-baseline group"><span className="text-gray-600 text-sm font-medium">Volumen Agua</span><div className="flex items-baseline gap-1"><span className="font-mono font-bold text-navy text-2xl group-hover:text-blue-600 font-mono">{metrics.volume}</span><span className="text-xs text-gray-500">m³</span></div></div>
-             <div className="flex justify-between items-baseline group"><span className="text-gray-600 text-sm font-medium">Superficie</span><div className="flex items-baseline gap-1"><span className="font-mono font-bold text-navy text-2xl group-hover:text-blue-600 font-mono">{metrics.area}</span><span className="text-xs text-gray-500">m²</span></div></div>
-             <div className="flex justify-between items-baseline group"><span className="text-gray-600 text-sm font-medium">Perímetro</span><div className="flex items-baseline gap-1"><span className="font-mono font-bold text-navy text-2xl group-hover:text-blue-600 font-mono">{metrics.perimeter}</span><span className="text-xs text-gray-500">m</span></div></div>
+             <div className="flex justify-between items-baseline group"><span className="text-gray-600 text-sm font-medium">Volumen Agua</span><div className="flex items-baseline gap-1"><span className="font-mono font-bold text-navy text-2xl group-hover:text-blue-600">{fmt2(metrics.volume)}</span><span className="text-xs text-gray-500">m³</span></div></div>
+             <div className="flex justify-between items-baseline group"><span className="text-gray-600 text-sm font-medium">Superficie</span><div className="flex items-baseline gap-1"><span className="font-mono font-bold text-navy text-2xl group-hover:text-blue-600">{fmt2(metrics.area)}</span><span className="text-xs text-gray-500">m²</span></div></div>
+             <div className="flex justify-between items-baseline group"><span className="text-gray-600 text-sm font-medium">Perímetro</span><div className="flex items-baseline gap-1"><span className="font-mono font-bold text-navy text-2xl group-hover:text-blue-600">{fmt2(metrics.perimeter)}</span><span className="text-xs text-gray-500">m</span></div></div>
           </div>
         </div>
       </div>

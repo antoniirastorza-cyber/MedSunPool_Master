@@ -4,6 +4,8 @@ import Pool3DUnifiedViewer from '../../../components/visualization/Pool3DUnified
 import { getCoronaciones } from '../../../services/materialesService';
 import {
   AcabadoSelectableItem,
+  buildIsolatedAcabadoSelection,
+  groupAcabadosByFamily,
   normalizeAcabadosCatalog,
   toPresupuestoMaterial,
 } from '../../../utils/acabadosHelpers';
@@ -21,7 +23,23 @@ const SelectorCoronaciones: React.FC = () => {
     const fetchItems = async () => {
       try {
         const data = await getCoronaciones(true); // onlyVisible
-        setItems(normalizeAcabadosCatalog(data, 'coronacion'));
+        const normalized = normalizeAcabadosCatalog(data, 'coronacion');
+        setItems(normalized);
+        if (!currentPresupuesto.coronacion && normalized.length > 0) {
+          const groups = groupAcabadosByFamily(normalized, 'coronacion');
+          const defaultItem = groups[0]?.items[0];
+          if (defaultItem) {
+            const isolated = buildIsolatedAcabadoSelection(defaultItem);
+            updateCoronacion(
+              toPresupuestoMaterial(
+                isolated,
+                isolated.formatoPiezaCm,
+                isolated.disposicionCoronacion,
+                isolated.perfilCoronacion
+              )
+            );
+          }
+        }
       } catch (error) {
         console.error('Error cargando coronaciones:', error);
         setItems(normalizeAcabadosCatalog([], 'coronacion'));
@@ -30,6 +48,7 @@ const SelectorCoronaciones: React.FC = () => {
       }
     };
     fetchItems();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleSelect = (item: AcabadoSelectableItem) => {

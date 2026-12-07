@@ -160,6 +160,11 @@ const SelectorEscaleras: React.FC = () => {
               type={selectedType}
               pricingConfig={pricingConfig}
               initialParams={getInitialParams()}
+              poolShape={currentPresupuesto.piscina?.forma}
+              poolDims={currentPresupuesto.piscina?.dimensiones}
+              recubrimiento={currentPresupuesto.recubrimiento}
+              impermeabilizacion={currentPresupuesto.impermeabilizacion}
+              coronacion={currentPresupuesto.coronacion}
               onSave={handleSaveStair}
               onCancel={() => setView('selection')}
             />

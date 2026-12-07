@@ -5,7 +5,11 @@ import {
   HidraulicaCalculo,
   LadoCaseta,
 } from '../types/presupuestos';
-import { PoolBounds2D } from '../utils/pool3DGeometry';
+import {
+  PoolBounds2D,
+  intersectContourHorizontal,
+  intersectContourVertical,
+} from '../utils/pool3DGeometry';
 
 const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
 const round1 = (n: number): number => Math.round((n + Number.EPSILON) * 10) / 10;
@@ -419,39 +423,51 @@ interface LayoutCountsInput {
 
 function buildHydraulicLayoutFromCounts(
   bounds: PoolBounds2D,
-  counts: LayoutCountsInput
+  counts: LayoutCountsInput,
+  contour?: ReadonlyArray<{ x: number; y: number }>
 ): HydraulicLayout2D {
   const cx = (bounds.minX + bounds.maxX) / 2;
   const cy = (bounds.minY + bounds.maxY) / 2;
+  const hasContour = Boolean(contour && contour.length >= 3);
 
   const skY = distributeSpan(bounds.minY, bounds.maxY, counts.numSkimmers);
   const skimmers: HydraulicPoint2D[] = skY.map((y, idx) => ({
-    x: bounds.maxX,
+    x: hasContour ? (intersectContourHorizontal(contour!, y, 'maxX') ?? bounds.maxX) : bounds.maxX,
     y,
     label: `SK${idx + 1}`,
   }));
 
   const impY = distributeSpan(bounds.minY, bounds.maxY, counts.numImpulsores);
   const impulsores: HydraulicPoint2D[] = impY.map((y, idx) => ({
-    x: bounds.minX,
+    x: hasContour ? (intersectContourHorizontal(contour!, y, 'minX') ?? bounds.minX) : bounds.minX,
     y,
     label: `IMP${idx + 1}`,
   }));
 
-  const sumX = bounds.minX + bounds.width * 0.78;
+  const rawSumX = bounds.minX + bounds.width * 0.78;
   const sumYList =
     counts.numSumideros > 1
       ? [bounds.minY + bounds.height * 0.34, bounds.minY + bounds.height * 0.66]
       : [cy];
-  const sumideros: HydraulicPoint2D[] = sumYList.map((y, idx) => ({
-    x: sumX,
-    y,
-    label: `SUM${idx + 1}`,
-  }));
+  const sumideros: HydraulicPoint2D[] = sumYList.map((y, idx) => {
+    let sx = rawSumX;
+    if (hasContour) {
+      const leftX = intersectContourHorizontal(contour!, y, 'minX');
+      const rightX = intersectContourHorizontal(contour!, y, 'maxX');
+      if (leftX !== null && rightX !== null && rightX - leftX > 0.4) {
+        sx = leftX + (rightX - leftX) * 0.72;
+      }
+    }
+    return { x: sx, y, label: `SUM${idx + 1}` };
+  });
+  const sumX =
+    sumideros.length === 1
+      ? sumideros[0].x
+      : (sumideros[0].x + sumideros[sumideros.length - 1].x) / 2;
 
   const limpiafondos: HydraulicPoint2D = {
     x: cx,
-    y: bounds.minY,
+    y: hasContour ? (intersectContourVertical(contour!, cx, 'minY') ?? bounds.minY) : bounds.minY,
     label: 'LF',
   };
 
@@ -508,16 +524,19 @@ function buildHydraulicLayoutFromCounts(
       // Sumidero (bajo solera -> sale por somero a y = cy + 0.07 -> carril LANE_1)
       const sumSlot: HydraulicPoint2D = { x: colX, y: cy + 0.07 };
       const sumCaseta: HydraulicPoint2D = { x: casX, y: cy + 0.07 };
+      const sumWallX = hasContour
+        ? (intersectContourHorizontal(contour!, sumSlot.y, 'minX') ?? bounds.minX)
+        : bounds.minX;
       const sumRiser: HydraulicPoint2D = { x: bounds.minX - LANE_1, y: sumSlot.y };
       sumideroRoute = {
         underSlabBranches,
         underSlabMain: dedupPolyline([
           { x: sumX, y: midSumY },
           { x: sumX, y: sumSlot.y },
-          { x: bounds.minX, y: sumSlot.y },
+          { x: sumWallX, y: sumSlot.y },
         ]),
         riserPoint: sumRiser,
-        exteriorTrunk: dedupPolyline([{ x: bounds.minX, y: sumSlot.y }, sumRiser, sumSlot]),
+        exteriorTrunk: dedupPolyline([{ x: sumWallX, y: sumSlot.y }, sumRiser, sumSlot]),
         casetaRun: [sumSlot, sumCaseta],
         manifoldSlot: sumSlot,
       };
@@ -585,16 +604,19 @@ function buildHydraulicLayoutFromCounts(
       // Sumidero (bajo solera hacia borde superior minY -> carril LANE_1 -> slot cx + 0.07)
       const sumSlot: HydraulicPoint2D = { x: cx + 0.07, y: colY };
       const sumCaseta: HydraulicPoint2D = { x: cx + 0.07, y: casY };
+      const sumWallY = hasContour
+        ? (intersectContourVertical(contour!, sumX, 'minY') ?? bounds.minY)
+        : bounds.minY;
       const sumRiser: HydraulicPoint2D = { x: sumX, y: bounds.minY - LANE_1 };
       sumideroRoute = {
         underSlabBranches,
         underSlabMain: dedupPolyline([
           { x: sumX, y: midSumY },
-          { x: sumX, y: bounds.minY },
+          { x: sumX, y: sumWallY },
         ]),
         riserPoint: sumRiser,
         exteriorTrunk: dedupPolyline([
-          { x: sumX, y: bounds.minY },
+          { x: sumX, y: sumWallY },
           sumRiser,
           { x: sumSlot.x, y: bounds.minY - LANE_1 },
           sumSlot,
@@ -660,16 +682,19 @@ function buildHydraulicLayoutFromCounts(
       // Sumidero (bajo solera hacia borde inferior maxY -> carril LANE_0 -> slot cx - 0.07)
       const sumSlot: HydraulicPoint2D = { x: cx - 0.07, y: colY };
       const sumCaseta: HydraulicPoint2D = { x: cx - 0.07, y: casY };
+      const sumWallY = hasContour
+        ? (intersectContourVertical(contour!, sumX, 'maxY') ?? bounds.maxY)
+        : bounds.maxY;
       const sumRiser: HydraulicPoint2D = { x: sumX, y: bounds.maxY + LANE_0 };
       sumideroRoute = {
         underSlabBranches,
         underSlabMain: dedupPolyline([
           { x: sumX, y: midSumY },
-          { x: sumX, y: bounds.maxY },
+          { x: sumX, y: sumWallY },
         ]),
         riserPoint: sumRiser,
         exteriorTrunk: dedupPolyline([
-          { x: sumX, y: bounds.maxY },
+          { x: sumX, y: sumWallY },
           sumRiser,
           { x: sumSlot.x, y: bounds.maxY + LANE_0 },
           sumSlot,
@@ -774,16 +799,19 @@ function buildHydraulicLayoutFromCounts(
       // Sumidero (bajo solera hasta pared profunda maxX -> carril LANE_1 -> slot cy + 0.07)
       const sumSlot: HydraulicPoint2D = { x: colX, y: cy + 0.07 };
       const sumCaseta: HydraulicPoint2D = { x: casX, y: cy + 0.07 };
+      const sumWallX = hasContour
+        ? (intersectContourHorizontal(contour!, sumSlot.y, 'maxX') ?? bounds.maxX)
+        : bounds.maxX;
       const sumRiser: HydraulicPoint2D = { x: bounds.maxX + LANE_1, y: sumSlot.y };
       sumideroRoute = {
         underSlabBranches,
         underSlabMain: dedupPolyline([
           { x: sumX, y: midSumY },
           { x: sumX, y: sumSlot.y },
-          { x: bounds.maxX, y: sumSlot.y },
+          { x: sumWallX, y: sumSlot.y },
         ]),
         riserPoint: sumRiser,
-        exteriorTrunk: dedupPolyline([{ x: bounds.maxX, y: sumSlot.y }, sumRiser, sumSlot]),
+        exteriorTrunk: dedupPolyline([{ x: sumWallX, y: sumSlot.y }, sumRiser, sumSlot]),
         casetaRun: [sumSlot, sumCaseta],
         manifoldSlot: sumSlot,
       };
@@ -889,12 +917,17 @@ function buildHydraulicLayoutFromCounts(
 
 export function computeHydraulicLayout2D(
   bounds: PoolBounds2D,
-  calculo: HidraulicaCalculo
+  calculo: HidraulicaCalculo,
+  contour?: ReadonlyArray<{ x: number; y: number }>
 ): HydraulicLayout2D {
-  return buildHydraulicLayoutFromCounts(bounds, {
-    numSkimmers: calculo.numSkimmers,
-    numImpulsores: calculo.numImpulsores,
-    numSumideros: calculo.numSumideros,
-    ladoCaseta: calculo.ladoCaseta,
-  });
+  return buildHydraulicLayoutFromCounts(
+    bounds,
+    {
+      numSkimmers: calculo.numSkimmers,
+      numImpulsores: calculo.numImpulsores,
+      numSumideros: calculo.numSumideros,
+      ladoCaseta: calculo.ladoCaseta,
+    },
+    contour
+  );
 }

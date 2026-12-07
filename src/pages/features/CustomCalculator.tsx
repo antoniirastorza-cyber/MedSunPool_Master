@@ -1,24 +1,14 @@
 import {
+  AlertCircle,
   Calculator,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Circle,
-  Columns,
-  Droplets,
-  Grid2X2,
-  Layers,
-  Layout,
+  FileText,
   Loader2,
-  Magnet,
   Minus,
-  MousePointer2,
   Plus,
-  RectangleHorizontal,
-  RotateCcw,
   Save,
-  Square,
-  Triangle,
-  Zap,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -27,6 +17,7 @@ import { HidraulicaConfigPanel } from '../../components/filtration/HidraulicaCon
 import AcabadoCatalogSelector from '../../components/materials/AcabadoCatalogSelector';
 import Pool2DBlueprint from '../../components/visualization/Pool2DBlueprint';
 import Pool3DViewer from '../../components/visualization/Pool3DViewerFinal';
+import PoolShapeIcon from '../../components/visualization/PoolShapeIcon';
 import { FIRESTORE_COLLECTIONS } from '../../constants/firestore';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -34,9 +25,14 @@ import {
   calculateSurface,
   calculateVolume,
 } from '../../features/presupuestos/utils/geometryHelpers';
-import { normalizePoolDimensions } from '../../features/presupuestos/utils/presupuestoAdapter';
+import {
+  normalizePoolDimensions,
+  stripUndefinedDeep,
+} from '../../features/presupuestos/utils/presupuestoAdapter';
 import { catalogService } from '../../services/catalogService';
 import { getConfig } from '../../services/configuracionService';
+import { auth } from '../../services/firebase';
+import { generateQuotePDF } from '../../services/pdfService';
 import {
   calculateExtraSkimmersCost,
   extractSkimmerCatalogOptions,
@@ -46,23 +42,27 @@ import {
   SkimmerCatalogOption,
 } from '../../services/filtracionService';
 import { getPreciosBase } from '../../services/preciosBaseService';
-import { saveCustomQuote } from '../../services/presupuestosService';
+import { crearPresupuesto } from '../../features/presupuestos/services/presupuestosService';
 import {
   calcularInstalacionHidraulica,
   DEFAULT_HIDRAULICA_CONFIG,
   extractSkimmersFromGroup,
 } from '../../features/presupuestos/services/hidraulicaCalculator';
 import {
+  ComponentePresupuesto,
   ConfiguracionHidraulica,
   DisposicionCoronacion,
   FormatoPiezaCm,
   PerfilCoronacion,
+  Presupuesto,
 } from '../../features/presupuestos/types/presupuestos';
 import {
+  buildIsolatedAcabadoSelection,
   formatFormatoPiezaLabel,
   getDefaultCoronacionConfig,
   getDisposicionCoronacionLabel,
   getPerfilCoronacionLabel,
+  groupAcabadosByFamily,
   normalizeAcabadosCatalog,
   toPresupuestoMaterial,
 } from '../../utils/acabadosHelpers';
@@ -145,6 +145,11 @@ const CustomCalculator: React.FC = () => {
   const [selectedSkimmerId, setSelectedSkimmerId] = useState<string>('');
   const [clientName, setClientName] = useState('');
   const [comments, setComments] = useState('');
+  const [savedQuote, setSavedQuote] = useState<{
+    id: string;
+    payload: PiscinaPersonalizadaPayload;
+  } | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // --- 1. Initialization ---
   useEffect(() => {
@@ -269,6 +274,32 @@ const CustomCalculator: React.FC = () => {
       ),
     [catalogItems]
   );
+
+  // Al entrar al paso Acabados (step === 3), si no hay selección previa, preseleccionamos
+  // el primer modelo de la familia activa inicial (Gresite / Composite) para que el visor 3D
+  // inicial y la vuelta tras pasar por otra familia sean 100% idénticos.
+  useEffect(() => {
+    if (step !== 3) return;
+    if (!selectedIds.recubrimiento && coatings.length > 0) {
+      const defCoating = groupAcabadosByFamily(coatings, 'recubrimiento')[0]?.items[0];
+      if (defCoating) {
+        const isolated = buildIsolatedAcabadoSelection(defCoating);
+        setSelectedIds(prev => ({ ...prev, recubrimiento: isolated.id }));
+        setCoatingFormat(isolated.formatoPiezaCm);
+      }
+    }
+    if (!selectedIds.coronacion && copings.length > 0) {
+      const defCoping = groupAcabadosByFamily(copings, 'coronacion')[0]?.items[0];
+      if (defCoping) {
+        const isolated = buildIsolatedAcabadoSelection(defCoping);
+        const def = getDefaultCoronacionConfig(isolated.familia);
+        setSelectedIds(prev => ({ ...prev, coronacion: isolated.id }));
+        setCopingFormat(isolated.formatoPiezaCm ?? def.formatoPiezaCm);
+        setCopingDisposicion(isolated.disposicionCoronacion ?? def.disposicion);
+        setCopingPerfil(isolated.perfilCoronacion ?? def.perfil);
+      }
+    }
+  }, [step, coatings, copings, selectedIds.recubrimiento, selectedIds.coronacion]);
   const selectedCoatingItem = useMemo(
     () => coatings.find(c => c.id === selectedIds.recubrimiento),
     [coatings, selectedIds.recubrimiento]
@@ -392,20 +423,50 @@ const CustomCalculator: React.FC = () => {
   ]);
 
   // --- 5. Save Handler ---
+  const round2 = (n: number) =>
+    Number.isFinite(Number(n))
+      ? Math.max(0, Math.round((Number(n) + Number.EPSILON) * 100) / 100)
+      : 0;
+
   const handleSave = async () => {
-    if (!clientName) return alert('Por favor, ingrese el nombre del cliente.');
+    setSaveError(null);
+    if (!clientName.trim()) {
+      setSaveError('Por favor, indica el nombre del cliente antes de guardar.');
+      return;
+    }
     setSaving(true);
     try {
       const normalizedDims = normalizePoolDimensions(dims);
-      const customLineas: PiscinaPersonalizadaPayload['lineasDetalle'] = [];
+      const customLineas: NonNullable<PiscinaPersonalizadaPayload['lineasDetalle']> = [];
+
+      if (costs.vaso > 0) {
+        customLineas.push({
+          concepto: `Estructura Vaso (${shape})`,
+          tipo: 'VASO',
+          cantidad: round2(metrics.area),
+          unidad: 'm²',
+          precioUnitario: metrics.area > 0 ? round2(costs.vaso / metrics.area) : round2(costs.vaso),
+          subtotal: round2(costs.vaso),
+        });
+      }
+      if (selectedFiltrationGroup) {
+        customLineas.push({
+          concepto: `Grupo Filtración: ${selectedFiltrationGroup.nombre}`,
+          tipo: 'FILTRACION',
+          cantidad: 1,
+          unidad: 'ud',
+          precioUnitario: round2(selectedFiltrationGroup.precio),
+          subtotal: round2(selectedFiltrationGroup.precio),
+        });
+      }
       if (extraSkimmers > 0) {
         customLineas.push({
           concepto: `Skimmer adicional (${activeSkimmerOption.nombre})`,
           tipo: 'FILTRACION',
           cantidad: extraSkimmers,
           unidad: 'ud',
-          precioUnitario: activeSkimmerOption.precio,
-          subtotal: costs.skimmers,
+          precioUnitario: round2(activeSkimmerOption.precio),
+          subtotal: round2(costs.skimmers),
         });
       }
       if (costs.hidraulica > 0) {
@@ -414,34 +475,100 @@ const CustomCalculator: React.FC = () => {
           tipo: 'HIDRAULICA',
           cantidad: 1,
           unidad: 'ud',
-          precioUnitario: costs.hidraulica,
-          subtotal: costs.hidraulica,
+          precioUnitario: round2(costs.hidraulica),
+          subtotal: round2(costs.hidraulica),
           descripcion: `${hidraulicaCalculo.metrosTotalesM} m PVC (${hidraulicaCalculo.diametroAspiracionMm}/${hidraulicaCalculo.diametroImpulsionMm} mm)`,
         });
       }
+      if (selectedCoatingItem && costs.recubrimiento > 0) {
+        customLineas.push({
+          concepto: `Recubrimiento: ${selectedCoatingItem.nombre}`,
+          tipo: 'RECUBRIMIENTO',
+          cantidad: round2(metrics.area),
+          unidad: 'm²',
+          precioUnitario: round2(selectedCoatingItem.precio),
+          subtotal: round2(costs.recubrimiento),
+          ...(coatingFormat ? { descripcion: `Formato: ${formatFormatoPiezaLabel(coatingFormat)}` } : {}),
+        });
+      }
+      if (selectedCopingItem && costs.coronacion > 0) {
+        const corDescParts = [
+          copingFormat ? `Formato: ${formatFormatoPiezaLabel(copingFormat)}` : '',
+          `Disposición: ${getDisposicionCoronacionLabel(
+            copingDisposicion ?? getDefaultCoronacionConfig(selectedCopingItem.familia).disposicion
+          )}`,
+          `Canto: ${getPerfilCoronacionLabel(
+            copingPerfil ?? getDefaultCoronacionConfig(selectedCopingItem.familia).perfil
+          )}`,
+        ].filter(Boolean);
+        customLineas.push({
+          concepto: `Coronación: ${selectedCopingItem.nombre}`,
+          tipo: 'CORONACION',
+          cantidad: round2(metrics.perimeter),
+          unidad: 'ml',
+          precioUnitario: round2(selectedCopingItem.precio),
+          subtotal: round2(costs.coronacion),
+          descripcion: corDescParts.join(' · '),
+        });
+      }
+      selectedIds.extras.forEach(extraId => {
+        const extraItem = catalogItems.find(item => item.id === extraId);
+        if (extraItem) {
+          customLineas.push({
+            concepto: extraItem.nombre,
+            tipo: 'EXTRAS',
+            cantidad: 1,
+            unidad: 'ud',
+            precioUnitario: round2(extraItem.precio),
+            subtotal: round2(extraItem.precio),
+          });
+        }
+      });
 
-      const payload: PiscinaPersonalizadaPayload = {
+      const sanitizedCostes: PiscinaPersonalizadaPayload['costes'] = {
+        vaso: round2(costs.vaso),
+        recubrimiento: round2(costs.recubrimiento),
+        coronacion: round2(costs.coronacion),
+        equipamiento: round2(costs.equipamiento),
+        filtracion: round2(selectedFiltrationGroup?.precio || 0),
+        hidraulica: round2(costs.hidraulica),
+        extras: round2(costs.extras),
+        totalNeto: round2(costs.totalNeto),
+        iva: round2(costs.iva),
+        total: round2(costs.total),
+      };
+
+      const uid = auth.currentUser?.uid || currentUser?.uid;
+      if (!uid) {
+        setSaveError('Debes iniciar sesión para guardar el presupuesto.');
+        setSaving(false);
+        return;
+      }
+
+      const payload: PiscinaPersonalizadaPayload = stripUndefinedDeep({
         tipo: 'Personalizada',
+        modo: 'piscina_completa',
+        desgloseCompleto: true,
         forma: shape,
-        largo: normalizedDims.largo,
-        ancho: normalizedDims.ancho,
-        largo2: normalizedDims.largo2,
-        ancho2: normalizedDims.ancho2,
-        profundidadMin: normalizedDims.profundidadMin ?? 1.2,
-        profundidadMax: normalizedDims.profundidadMax ?? 1.6,
-        superficie: metrics.area,
-        volumen: metrics.volume,
-        perimetro: metrics.perimeter,
+        largo: round2(normalizedDims.largo),
+        ancho: round2(normalizedDims.ancho),
+        ...(normalizedDims.largo2 ? { largo2: round2(normalizedDims.largo2) } : {}),
+        ...(normalizedDims.ancho2 ? { ancho2: round2(normalizedDims.ancho2) } : {}),
+        profundidadMin: round2(normalizedDims.profundidadMin ?? 1.2),
+        profundidadMax: round2(normalizedDims.profundidadMax ?? 1.6),
+        superficie: round2(metrics.area),
+        volumen: round2(metrics.volume),
+        perimetro: round2(metrics.perimeter),
 
-        grupoFiltracionId: selectedIds.grupoFiltracion,
-        recubrimientoId: selectedIds.recubrimiento,
-        coronacionId: selectedIds.coronacion,
+        grupoFiltracionId: selectedIds.grupoFiltracion || undefined,
+        recubrimientoId: selectedIds.recubrimiento || '',
+        coronacionId: selectedIds.coronacion || '',
         extrasIds: selectedIds.extras,
 
         calidad: quality,
-        costes: costs,
+        costes: sanitizedCostes,
         comentarios: [
-          comments,
+          comments.trim(),
           extraSkimmers > 0
             ? `Skimmers adicionales: +${extraSkimmers} (${activeSkimmerOption.nombre})`
             : '',
@@ -463,17 +590,88 @@ const CustomCalculator: React.FC = () => {
           .join(' | '),
         lineasDetalle: customLineas.length > 0 ? customLineas : undefined,
         fecha: new Date(),
-        usuarioId: currentUser?.uid || 'unknown',
-        clienteNombre: clientName,
+        usuarioId: uid,
+        clienteNombre: clientName.trim(),
         estado: 'Borrador',
-      };
+      });
 
-      await saveCustomQuote(payload);
-      alert('Presupuesto guardado correctamente.');
-      navigate('/');
-    } catch (e) {
-      console.error(e);
-      alert('Error al guardar.');
+      const v3Items: ComponentePresupuesto[] = selectedIds.extras
+        .map(extraId => catalogItems.find(item => item.id === extraId))
+        .filter((item): item is UnifiedCatalogItem => Boolean(item))
+        .map(extraItem => ({
+          id: extraItem.id,
+          nombre: extraItem.nombre,
+          categoria: 'otro',
+          precioUnitario: round2(extraItem.precio),
+          cantidad: 1,
+        }));
+
+      const v3Presupuesto: Presupuesto = stripUndefinedDeep({
+        userId: uid,
+        clienteNombre: clientName.trim(),
+        comentarios: payload.comentarios || '',
+        fechaCreacion: new Date(),
+        fechaActualizacion: new Date(),
+        estado: 'BORRADOR',
+        modo: 'piscina_completa',
+        calidad: quality,
+        piscina: {
+          tipo: 'personalizada',
+          forma: shape,
+          dimensiones: normalizedDims,
+          metrosCuadrados: round2(metrics.area),
+          metrosLineales: round2(metrics.perimeter),
+          volumen: round2(metrics.volume),
+        },
+        hidraulica: hidraulicaConfig,
+        recubrimiento: selectedCoatingItem
+          ? toPresupuestoMaterial(selectedCoatingItem, coatingFormat)
+          : undefined,
+        coronacion: selectedCopingItem
+          ? toPresupuestoMaterial(
+              selectedCopingItem,
+              copingFormat,
+              copingDisposicion,
+              copingPerfil
+            )
+          : undefined,
+        playas: [],
+        jacuzzis: [],
+        items: v3Items,
+        costes: {
+          vaso: round2(costs.vaso),
+          recubrimiento: round2(costs.recubrimiento),
+          coronacion: round2(costs.coronacion),
+          filtracion: round2(costs.equipamiento),
+          hidraulica: round2(costs.hidraulica),
+          escaleras: 0,
+          climatizacion: 0,
+          iluminacion: 0,
+          limpieza: 0,
+          tratamientoAgua: 0,
+          playas: 0,
+          jacuzzis: 0,
+          cubierta: 0,
+          accesoriosOtros: round2(costs.extras),
+          sobrecostesTerreno: 0,
+          subtotalPartidas: round2(costs.totalNeto),
+          ajusteCalidad: 0,
+          descuento: 0,
+          baseImponible: round2(costs.totalNeto),
+          iva: round2(costs.iva),
+          total: round2(costs.total),
+        },
+        lineasDetalle: customLineas,
+        subtotal: round2(costs.totalNeto),
+        iva: round2(costs.iva),
+        total: round2(costs.total),
+      });
+
+      const savedId = await crearPresupuesto(v3Presupuesto);
+      setSavedQuote({ id: savedId, payload: { ...payload, id: savedId } });
+    } catch (e: any) {
+      console.error('Error guardando presupuesto rápido:', e);
+      setSaveError(e?.message || 'Error al guardar el presupuesto en Firestore.');
     } finally {
       setSaving(false);
     }
@@ -522,32 +720,36 @@ const CustomCalculator: React.FC = () => {
             <div className="animate-fadeIn">
               <h3 className="font-bold text-navy mb-4">1. Selecciona Forma</h3>
               <div className="grid grid-cols-3 gap-2">
-                {[
-                  { id: 'rectangular' as PoolShapeType, label: 'Rectangular', icon: <RectangleHorizontal className="mb-2 text-navy" /> },
-                  { id: 'cuadrada' as PoolShapeType, label: 'Cuadrada', icon: <Square className="mb-2 text-navy" /> },
-                  { id: 'circular' as PoolShapeType, label: 'Circular', icon: <Circle className="mb-2 text-navy" /> },
-                  { id: 'ovalada' as PoolShapeType, label: 'Ovalada', icon: <Circle className="mb-2 text-navy scale-x-125" /> },
-                  { id: 'triangulo' as PoolShapeType, label: 'Triángulo', icon: <Triangle className="mb-2 text-navy" /> },
-                  { id: 'l_shape' as PoolShapeType, label: 'Forma en L', icon: <Layers className="mb-2 text-navy" /> },
-                  { id: 'forma_t' as PoolShapeType, label: 'Forma T', icon: <Columns className="mb-2 text-navy -rotate-90" /> },
-                  { id: 'u_shape' as PoolShapeType, label: 'Forma U', icon: <Magnet className="mb-2 text-navy rotate-180" /> },
-                  { id: 'rinon' as PoolShapeType, label: 'Riñón', icon: <MousePointer2 className="mb-2 text-navy" /> },
-                  { id: 'romana' as PoolShapeType, label: 'Romana', icon: <Layout className="mb-2 text-navy" /> },
-                  { id: 'grecian' as PoolShapeType, label: 'Griega', icon: <Grid2X2 className="mb-2 text-navy rotate-45" /> },
-                  { id: 'teardrop' as PoolShapeType, label: 'Lágrima', icon: <Droplets className="mb-2 text-navy" /> },
-                  { id: 'yin_yang' as PoolShapeType, label: 'Yin Yang', icon: <Zap className="mb-2 text-navy" /> },
-                  { id: 'eight' as PoolShapeType, label: 'Forma 8', icon: <RotateCcw className="mb-2 text-navy rotate-90" /> },
-                ].map(item => (
+                {(
+                  [
+                    { id: 'rectangular', label: 'Rectangular' },
+                    { id: 'cuadrada', label: 'Cuadrada' },
+                    { id: 'circular', label: 'Circular' },
+                    { id: 'ovalada', label: 'Ovalada' },
+                    { id: 'triangulo', label: 'Triángulo' },
+                    { id: 'l_shape', label: 'Forma en L' },
+                    { id: 'forma_t', label: 'Forma T' },
+                    { id: 'u_shape', label: 'Forma U' },
+                    { id: 'rinon', label: 'Riñón' },
+                    { id: 'romana', label: 'Romana' },
+                    { id: 'grecian', label: 'Griega' },
+                    { id: 'teardrop', label: 'Lágrima' },
+                    { id: 'yin_yang', label: 'Yin Yang' },
+                    { id: 'eight', label: 'Forma 8' },
+                  ] as Array<{ id: PoolShapeType; label: string }>
+                ).map(item => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => setShape(item.id)}
                     className={`p-3 border rounded-xl flex flex-col items-center justify-center text-center hover:bg-white transition ${
-                      shape === item.id ? 'border-cyan bg-white shadow ring-1 ring-cyan' : 'border-gray-200'
+                      shape === item.id
+                        ? 'border-cyan bg-white shadow ring-1 ring-cyan text-cyan'
+                        : 'border-gray-200 text-navy'
                     }`}
                   >
-                    {item.icon}
-                    <span className="text-xs font-medium">{item.label}</span>
+                    <PoolShapeIcon shape={item.id} size={26} className="mb-1.5" />
+                    <span className="text-xs font-medium text-slate-700">{item.label}</span>
                   </button>
                 ))}
               </div>
@@ -912,22 +1114,69 @@ const CustomCalculator: React.FC = () => {
               <input
                 placeholder="Nombre Cliente"
                 value={clientName}
-                onChange={e => setClientName(e.target.value)}
-                className="w-full p-3 border rounded"
+                onChange={e => {
+                  setClientName(e.target.value);
+                  if (saveError) setSaveError(null);
+                }}
+                className="w-full p-3 border rounded-lg bg-white"
               />
               <textarea
                 placeholder="Notas..."
                 value={comments}
                 onChange={e => setComments(e.target.value)}
-                className="w-full p-3 border rounded h-24"
+                className="w-full p-3 border rounded-lg h-24 bg-white"
               />
-              <button
-                onClick={handleSave}
-                disabled={saving}
-                className="w-full bg-cyan text-white py-3 rounded font-bold hover:bg-[#138496] flex justify-center gap-2"
-              >
-                {saving ? <Loader2 className="animate-spin" /> : <Save />} Guardar
-              </button>
+
+              {saveError && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+                  <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                  <span>{saveError}</span>
+                </div>
+              )}
+
+              {savedQuote ? (
+                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3">
+                  <div className="flex items-start gap-2 text-emerald-800">
+                    <CheckCircle2 size={18} className="shrink-0 mt-0.5 text-emerald-600" />
+                    <div className="text-xs">
+                      <div className="font-bold text-sm">Presupuesto guardado correctamente</div>
+                      <div className="text-emerald-700 mt-0.5">
+                        Ref: <span className="font-mono font-semibold">{savedQuote.id}</span> ·{' '}
+                        {savedQuote.payload.clienteNombre}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      onClick={() => navigate('/quotes')}
+                      className="flex-1 bg-navy text-white px-3 py-2 rounded-lg text-xs font-bold hover:bg-[#152e4d]"
+                    >
+                      Ir a Gestión de Presupuestos
+                    </button>
+                    {config && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          generateQuotePDF(savedQuote.payload, config, catalogItems, [])
+                        }
+                        className="flex-1 bg-white border border-emerald-300 text-emerald-900 px-3 py-2 rounded-lg text-xs font-bold hover:bg-emerald-100 flex items-center justify-center gap-1.5"
+                      >
+                        <FileText size={14} /> Descargar PDF
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={saving}
+                  className="w-full bg-cyan text-white py-3 rounded-lg font-bold hover:bg-[#138496] flex justify-center gap-2 disabled:opacity-60"
+                >
+                  {saving ? <Loader2 className="animate-spin" /> : <Save />} Guardar
+                </button>
+              )}
             </div>
           )}
 

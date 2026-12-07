@@ -10,66 +10,108 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { FIRESTORE_COLLECTIONS } from '../constants/firestore';
+import { stripUndefinedDeep } from '../features/presupuestos/utils/presupuestoAdapter';
 import { PiscinaPersonalizadaPayload } from '../types';
 import { calcularEscaleraExteriorEstandar } from './escalerasService';
 import { getGrupoFiltracionParaVolumen } from './filtracionService';
-import { db } from './firebase';
+import { auth, db } from './firebase';
 import { crearEventoHistorial } from './historialPresupuestosService';
 import { iluminacionService } from './iluminacionService';
 import { notifyEvent } from './notificacionesService';
 
+const toFiniteNonNeg = (val: unknown, fallback = 0): number => {
+  const num = Number(val);
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+    return Math.round((val + Number.EPSILON) * 100) / 100;
+  }
+  if (typeof val === 'string' && val.trim() !== '' && Number.isFinite(num) && num >= 0) {
+    return Math.round((num + Number.EPSILON) * 100) / 100;
+  }
+  return fallback;
+};
+
 export const saveCustomQuote = async (quote: PiscinaPersonalizadaPayload): Promise<string> => {
+  const workingQuote: PiscinaPersonalizadaPayload = {
+    ...quote,
+    costes: { ...(quote.costes || ({} as PiscinaPersonalizadaPayload['costes'])) },
+    lineasDetalle: quote.lineasDetalle ? [...quote.lineasDetalle] : undefined,
+  };
+
   try {
-    // Calculate standard exterior stair for new pools
-    if (!quote.id && (quote.tipoPresupuesto === 'nueva' || !quote.tipoPresupuesto)) {
-      const superficieVaso = quote.largo * quote.ancho;
+    const skipLegacyAutoEnrichment = workingQuote.desgloseCompleto === true;
+    const isNewPoolQuote =
+      !workingQuote.id &&
+      !skipLegacyAutoEnrichment &&
+      (workingQuote.tipoPresupuesto === 'nueva' || !workingQuote.tipoPresupuesto);
+
+    // Calculate standard exterior stair for new pools only if not already itemized
+    const hasStairAlready =
+      workingQuote.costes.escalera !== undefined ||
+      (workingQuote.lineasDetalle || []).some(l => l.tipo === 'ESCALERA');
+    if (isNewPoolQuote && !hasStairAlready) {
+      const superficieVaso = toFiniteNonNeg(workingQuote.largo) * toFiniteNonNeg(workingQuote.ancho);
       const escaleraEstandar = await calcularEscaleraExteriorEstandar(superficieVaso);
 
-      if (escaleraEstandar?.aplicable) {
-        // Add stair cost to quote
-        quote.costes.escalera = escaleraEstandar.costeTotal;
-        quote.costes.totalNeto += escaleraEstandar.costeTotal;
-        quote.costes.total += escaleraEstandar.costeTotal;
+      if (
+        escaleraEstandar?.aplicable &&
+        Number.isFinite(escaleraEstandar.costeTotal) &&
+        escaleraEstandar.costeTotal >= 0
+      ) {
+        const escaleraCost = toFiniteNonNeg(escaleraEstandar.costeTotal);
+        workingQuote.costes.escalera = escaleraCost;
+        workingQuote.costes.totalNeto = toFiniteNonNeg(workingQuote.costes.totalNeto) + escaleraCost;
+        workingQuote.costes.total = toFiniteNonNeg(workingQuote.costes.total) + escaleraCost;
 
-        // Add detail line
-        if (!quote.lineasDetalle) quote.lineasDetalle = [];
-        quote.lineasDetalle.push({
+        if (!workingQuote.lineasDetalle) workingQuote.lineasDetalle = [];
+        workingQuote.lineasDetalle.push({
           concepto: 'Escalera Exterior Estándar',
           tipo: 'ESCALERA',
           cantidad: 1,
           unidad: 'm²',
           base: superficieVaso,
-          precioUnitario: escaleraEstandar.precioM2,
-          subtotal: escaleraEstandar.costeTotal,
+          precioUnitario: toFiniteNonNeg(escaleraEstandar.precioM2),
+          subtotal: escaleraCost,
           descripcion: escaleraEstandar.detalles,
           metadata: {
-            costeBase: escaleraEstandar.costeBase,
-            costeObra: escaleraEstandar.costeObra,
+            costeBase: toFiniteNonNeg(escaleraEstandar.costeBase),
+            costeObra: toFiniteNonNeg(escaleraEstandar.costeObra),
           },
         });
       }
+    }
 
-      // Calculate filtration group for new pools
-      const volumen = quote.volumen || quote.largo * quote.ancho * quote.profundidadMax;
+    // Calculate filtration group ONLY if caller did not already include filtration
+    const hasFiltrationAlready =
+      Boolean(workingQuote.grupoFiltracionId) || Number(workingQuote.costes.filtracion || 0) > 0;
+    if (isNewPoolQuote && !hasFiltrationAlready) {
+      const volumen =
+        toFiniteNonNeg(workingQuote.volumen) ||
+        toFiniteNonNeg(workingQuote.largo) *
+          toFiniteNonNeg(workingQuote.ancho) *
+          toFiniteNonNeg(workingQuote.profundidadMax);
       const grupoFiltracion = await getGrupoFiltracionParaVolumen(volumen);
 
-      if (grupoFiltracion) {
-        // Add filtration cost to quote
-        quote.costes.filtracion = grupoFiltracion.precio;
-        quote.costes.equipamiento = (quote.costes.equipamiento || 0) + grupoFiltracion.precio;
-        quote.costes.totalNeto += grupoFiltracion.precio;
-        quote.costes.total += grupoFiltracion.precio;
+      if (
+        grupoFiltracion &&
+        Number.isFinite(grupoFiltracion.precio) &&
+        grupoFiltracion.precio >= 0
+      ) {
+        const filtracionCost = toFiniteNonNeg(grupoFiltracion.precio);
+        workingQuote.costes.filtracion = filtracionCost;
+        workingQuote.costes.equipamiento =
+          toFiniteNonNeg(workingQuote.costes.equipamiento) + filtracionCost;
+        workingQuote.costes.totalNeto = toFiniteNonNeg(workingQuote.costes.totalNeto) + filtracionCost;
+        workingQuote.costes.total = toFiniteNonNeg(workingQuote.costes.total) + filtracionCost;
 
-        // Add detail line
-        if (!quote.lineasDetalle) quote.lineasDetalle = [];
-        quote.lineasDetalle.push({
+        if (!workingQuote.lineasDetalle) workingQuote.lineasDetalle = [];
+        workingQuote.lineasDetalle.push({
           concepto: `Grupo Filtración ${grupoFiltracion.nombre}`,
           tipo: 'FILTRACION',
           cantidad: 1,
           unidad: 'ud',
           base: volumen,
-          precioUnitario: grupoFiltracion.precio,
-          subtotal: grupoFiltracion.precio,
+          precioUnitario: filtracionCost,
+          subtotal: filtracionCost,
           descripcion: `${grupoFiltracion.descripcion || ''} (${volumen.toFixed(1)}m³)`.trim(),
           metadata: {
             grupoId: grupoFiltracion.id,
@@ -87,8 +129,7 @@ export const saveCustomQuote = async (quote: PiscinaPersonalizadaPayload): Promi
           },
         });
 
-        // Save reference to filtration group
-        quote.grupoFiltracionId = grupoFiltracion.id;
+        workingQuote.grupoFiltracionId = grupoFiltracion.id;
       } else {
         console.warn(
           `[saveCustomQuote] No se encontró grupo de filtración para volumen ${volumen.toFixed(1)}m³`
@@ -96,32 +137,40 @@ export const saveCustomQuote = async (quote: PiscinaPersonalizadaPayload): Promi
       }
     }
 
-    // Calculate lighting for new pools
-    if (!quote.id && (quote.tipoPresupuesto === 'nueva' || !quote.tipoPresupuesto)) {
+    // Calculate lighting for new pools only if not already itemized
+    const hasLightingAlready =
+      workingQuote.costes.iluminacion !== undefined ||
+      Boolean(workingQuote.lineaIluminacion) ||
+      (workingQuote.lineasDetalle || []).some(l => l.tipo === 'ILUMINACION');
+    if (isNewPoolQuote && !hasLightingAlready) {
       const lineaIluminacion = await iluminacionService.getIluminacionParaPiscina(
-        quote.largo,
-        quote.ancho,
-        quote.calidad
+        workingQuote.largo,
+        workingQuote.ancho,
+        workingQuote.calidad
       );
 
-      if (lineaIluminacion) {
-        const costeIluminacion = lineaIluminacion.calculos.coste_total_con_iva;
+      if (
+        lineaIluminacion &&
+        Number.isFinite(lineaIluminacion.calculos?.coste_total_con_iva) &&
+        lineaIluminacion.calculos.coste_total_con_iva >= 0
+      ) {
+        const costeIluminacion = toFiniteNonNeg(lineaIluminacion.calculos.coste_total_con_iva);
 
-        // Add lighting cost to quote
-        quote.costes.iluminacion = costeIluminacion;
-        quote.costes.equipamiento = (quote.costes.equipamiento || 0) + costeIluminacion;
-        quote.costes.totalNeto += costeIluminacion;
-        quote.costes.total += costeIluminacion;
+        workingQuote.costes.iluminacion = costeIluminacion;
+        workingQuote.costes.equipamiento =
+          toFiniteNonNeg(workingQuote.costes.equipamiento) + costeIluminacion;
+        workingQuote.costes.totalNeto =
+          toFiniteNonNeg(workingQuote.costes.totalNeto) + costeIluminacion;
+        workingQuote.costes.total = toFiniteNonNeg(workingQuote.costes.total) + costeIluminacion;
 
-        // Add detail line
-        if (!quote.lineasDetalle) quote.lineasDetalle = [];
-        quote.lineasDetalle.push({
+        if (!workingQuote.lineasDetalle) workingQuote.lineasDetalle = [];
+        workingQuote.lineasDetalle.push({
           concepto: `Iluminación LED ${lineaIluminacion.focos_led.tipo.toUpperCase()} ${lineaIluminacion.focos_led.gama}`,
           tipo: 'ILUMINACION',
           cantidad: lineaIluminacion.focos_led.cantidad_seleccionada,
           unidad: 'focos',
           base: lineaIluminacion.piscina_superficie_m2,
-          precioUnitario: lineaIluminacion.focos_led.precio_por_foco,
+          precioUnitario: toFiniteNonNeg(lineaIluminacion.focos_led.precio_por_foco),
           subtotal: costeIluminacion,
           descripcion: `${lineaIluminacion.focos_led.cantidad_seleccionada} focos LED ${lineaIluminacion.focos_led.tipo} + componentes auxiliares + instalación`,
           metadata: {
@@ -129,103 +178,157 @@ export const saveCustomQuote = async (quote: PiscinaPersonalizadaPayload): Promi
             tipo: lineaIluminacion.focos_led.tipo,
             gama: lineaIluminacion.focos_led.gama,
             cantidad_focos: lineaIluminacion.focos_led.cantidad_seleccionada,
-            potencia_unitaria_w: lineaIluminacion.focos_led.potencia_unitaria_w,
+            potencia_unitaria_w: toFiniteNonNeg(lineaIluminacion.focos_led.potencia_unitaria_w),
             potencia_total_w:
-              lineaIluminacion.focos_led.potencia_unitaria_w *
-              lineaIluminacion.focos_led.cantidad_seleccionada,
-            coste_focos: lineaIluminacion.calculos.coste_focos,
-            coste_auxiliares: lineaIluminacion.calculos.coste_auxiliares_obligatorios,
-            coste_instalacion: lineaIluminacion.calculos.coste_instalacion,
+              toFiniteNonNeg(lineaIluminacion.focos_led.potencia_unitaria_w) *
+              toFiniteNonNeg(lineaIluminacion.focos_led.cantidad_seleccionada),
+            coste_focos: toFiniteNonNeg(lineaIluminacion.calculos.coste_focos),
+            coste_auxiliares: toFiniteNonNeg(lineaIluminacion.calculos.coste_auxiliares_obligatorios),
+            coste_instalacion: toFiniteNonNeg(lineaIluminacion.calculos.coste_instalacion),
             componentes_auxiliares: lineaIluminacion.componentes_auxiliares.map(c => ({
               nombre: c.nombre,
-              cantidad: c.cantidad,
-              precio: c.precio,
+              cantidad: toFiniteNonNeg(c.cantidad),
+              precio: toFiniteNonNeg(c.precio),
             })),
           },
         });
 
-        // Save full lighting line reference
-        quote.lineaIluminacion = lineaIluminacion;
+        workingQuote.lineaIluminacion = lineaIluminacion;
       } else {
         console.warn(
-          `[saveCustomQuote] No se pudo generar iluminación para piscina ${quote.largo}m × ${quote.ancho}m`
+          `[saveCustomQuote] No se pudo generar iluminación para piscina ${workingQuote.largo}m × ${workingQuote.ancho}m`
         );
       }
     }
 
+    // Sanitize numeric geometry & cost fields so Firestore rules never reject NaN or negative values
+    workingQuote.largo = toFiniteNonNeg(workingQuote.largo);
+    workingQuote.ancho = toFiniteNonNeg(workingQuote.ancho);
+    workingQuote.profundidadMin = toFiniteNonNeg(workingQuote.profundidadMin);
+    workingQuote.profundidadMax = toFiniteNonNeg(workingQuote.profundidadMax);
+    workingQuote.superficie = toFiniteNonNeg(workingQuote.superficie);
+    workingQuote.volumen = toFiniteNonNeg(workingQuote.volumen);
+    workingQuote.perimetro = toFiniteNonNeg(workingQuote.perimetro);
+
+    const sanitizedCostes: Record<string, number> = {};
+    Object.entries(workingQuote.costes).forEach(([key, val]) => {
+      if (val !== undefined && val !== null) {
+        sanitizedCostes[key] = toFiniteNonNeg(val);
+      }
+    });
+    workingQuote.costes = sanitizedCostes as PiscinaPersonalizadaPayload['costes'];
+
     // --- Audit History Logic ---
-    const isNewQuote = !quote.id;
-    const historyEvents = [...(quote.historial || [])];
+    const isNewQuote = !workingQuote.id;
+    const historyEvents = [...(workingQuote.historial || [])];
 
     if (isNewQuote) {
-      // Add CREATION event
-      const creationEvent = crearEventoHistorial(
-        {
-          tipo: 'CREACION',
-          descripcion: 'Presupuesto creado',
-          metadata: {
-            totalDespues: quote.costes.total,
+      const creationEvent = {
+        ...crearEventoHistorial(
+          {
+            tipo: 'CREACION',
+            descripcion: 'Presupuesto creado',
+            metadata: {
+              totalDespues: toFiniteNonNeg(workingQuote.costes.total),
+            },
           },
-        },
-        quote.usuarioId || 'system',
-        'Sistema' // Fallback if name not available here
-      );
+          workingQuote.usuarioId || 'system',
+          'Sistema'
+        ),
+        fecha: new Date(),
+      };
       historyEvents.push(creationEvent);
     } else {
-      // Check for significant changes if editing
-      // In a real scenario, we might want to fetch the existing doc to compare
-      // For now, if quote.id exists, we assume an update event is relevant
-      const updateEvent = crearEventoHistorial(
-        {
-          tipo: 'ACTUALIZACION_DATOS',
-          descripcion: 'Datos del presupuesto actualizados',
-          metadata: {
-            totalDespues: quote.costes.total,
-            // cambios: [...] // Logic to populate changes would go here if we had oldData
+      const updateEvent = {
+        ...crearEventoHistorial(
+          {
+            tipo: 'ACTUALIZACION_DATOS',
+            descripcion: 'Datos del presupuesto actualizados',
+            metadata: {
+              totalDespues: toFiniteNonNeg(workingQuote.costes.total),
+            },
           },
-        },
-        quote.usuarioId || 'system',
-        'Sistema'
-      );
+          workingQuote.usuarioId || 'system',
+          'Sistema'
+        ),
+        fecha: new Date(),
+      };
       historyEvents.push(updateEvent);
     }
 
-    const data = {
-      ...quote,
+    const effectiveUid = workingQuote.usuarioId || auth.currentUser?.uid || '';
+
+    const sanitizedQuote = stripUndefinedDeep({
+      ...workingQuote,
+      ...(effectiveUid ? { usuarioId: effectiveUid, userId: effectiveUid } : {}),
+      subtotal: toFiniteNonNeg(workingQuote.costes.totalNeto),
+      iva: toFiniteNonNeg(workingQuote.costes.iva),
+      total: toFiniteNonNeg(workingQuote.costes.total),
       historial: historyEvents,
-      fecha: quote.fecha || serverTimestamp(),
+    });
+
+    const data = {
+      ...sanitizedQuote,
+      fecha: isNewQuote
+        ? serverTimestamp()
+        : workingQuote.fecha instanceof Date
+          ? workingQuote.fecha
+          : serverTimestamp(),
+      fechaCreacion: isNewQuote
+        ? serverTimestamp()
+        : workingQuote.fecha instanceof Date
+          ? workingQuote.fecha
+          : serverTimestamp(),
+      fechaActualizacion: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
 
     let quoteId: string;
 
-    if (quote.id) {
-      const ref = doc(db, FIRESTORE_COLLECTIONS.PRESUPUESTOS, quote.id);
+    if (workingQuote.id) {
+      const ref = doc(db, FIRESTORE_COLLECTIONS.PRESUPUESTOS, workingQuote.id);
       const { id, ...updateData } = data;
       await updateDoc(ref, updateData);
-      quoteId = quote.id;
+      quoteId = workingQuote.id;
     } else {
       const docRef = await addDoc(collection(db, FIRESTORE_COLLECTIONS.PRESUPUESTOS), data);
       quoteId = docRef.id;
     }
 
-    // Notify only on new quote creation
+    // Notify only on new quote creation (never block quote save if notification fails)
     if (isNewQuote) {
-      await notifyEvent('presupuesto_creado', {
-        titulo: 'Nuevo Presupuesto Creado',
-        mensaje: `Cliente: ${quote.clienteNombre || 'Sin nombre'}, Total: ${quote.costes?.total?.toFixed(2) || '0.00'}€`,
-        link: `/quotes/${quoteId}`,
-        metadata: {
-          presupuestoId: quoteId,
-          clienteNombre: quote.clienteNombre,
-          monto: quote.costes?.total || 0,
-        },
-      });
+      try {
+        await notifyEvent('presupuesto_creado', {
+          titulo: 'Nuevo Presupuesto Creado',
+          mensaje: `Cliente: ${workingQuote.clienteNombre || 'Sin nombre'}, Total: ${toFiniteNonNeg(workingQuote.costes?.total).toFixed(2)}€`,
+          link: `/quotes/${quoteId}`,
+          metadata: {
+            presupuestoId: quoteId,
+            clienteNombre: workingQuote.clienteNombre,
+            monto: toFiniteNonNeg(workingQuote.costes?.total),
+          },
+        });
+      } catch (notifyErr) {
+        console.warn('[saveCustomQuote] Notificación omitida:', notifyErr);
+      }
     }
 
     return quoteId;
   } catch (error) {
-    console.error('Error saving quote:', error);
+    console.error(
+      'Error saving quote:',
+      error,
+      JSON.stringify({
+        keys: Object.keys(workingQuote),
+        costes: workingQuote.costes,
+        hasAuthUser: Boolean(auth?.currentUser),
+        uidMatch: Boolean(
+          auth?.currentUser?.uid &&
+            (workingQuote.usuarioId || auth.currentUser.uid) === auth.currentUser.uid
+        ),
+        estado: workingQuote.estado,
+      })
+    );
     throw error;
   }
 };

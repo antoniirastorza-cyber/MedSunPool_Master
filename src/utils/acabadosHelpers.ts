@@ -103,6 +103,9 @@ export function normalizeFamiliaKey(
     if (s.includes('porcel') || s.includes('ceram') || s.includes('gres_porcel')) {
       return 'porcelanico';
     }
+    if (s.includes('pintura') || s.includes('clorocaucho')) {
+      return 'pintura';
+    }
     if (
       s.includes('gresite') ||
       s.includes('mosaico') ||
@@ -146,6 +149,7 @@ export function getFamiliaMetaList(tipo: 'recubrimiento' | 'coronacion'): readon
 export function getFamiliaLabel(familia: string, tipo: 'recubrimiento' | 'coronacion'): string {
   const meta = getFamiliaMetaList(tipo).find(m => m.id === familia);
   if (meta) return meta.label;
+  if (familia === 'pintura') return 'Pintura (Clorocaucho / Epoxi)';
   return familia
     .replace(/_/g, ' ')
     .replace(/\b\w/g, c => c.toUpperCase());
@@ -157,6 +161,7 @@ export function getDefaultTexturaForFamilia(
 ): TexturaTipoAcabado {
   const meta = getFamiliaMetaList(tipo).find(m => m.id === familia);
   if (meta) return meta.texturaTipo;
+  if (familia === 'pintura') return 'pintura';
   return tipo === 'recubrimiento' ? 'gresite' : 'piedra';
 }
 

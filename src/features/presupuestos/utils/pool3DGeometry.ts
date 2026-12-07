@@ -489,6 +489,86 @@ export function buildCenteredPoolSvgPath(
   };
 }
 
+/**
+ * Calcula la coordenada X de intersección más extrema (`minX` o `maxX`)
+ * del contorno poligonal 2D a la altura `yTarget`.
+ */
+export function intersectContourHorizontal(
+  contour: ReadonlyArray<{ x: number; y: number }>,
+  yTarget: number,
+  side: 'minX' | 'maxX'
+): number | null {
+  if (!contour || contour.length < 3) return null;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of contour) {
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const safeY = Math.min(maxY - 1e-4, Math.max(minY + 1e-4, yTarget));
+  const xs: number[] = [];
+  const n = contour.length;
+
+  for (let i = 0; i < n; i++) {
+    const a = contour[i];
+    const b = contour[(i + 1) % n];
+    const dy = b.y - a.y;
+    if (Math.abs(dy) < 1e-6) {
+      if (Math.abs(safeY - a.y) < 1e-3) {
+        xs.push(a.x, b.x);
+      }
+      continue;
+    }
+    if ((a.y <= safeY && b.y >= safeY) || (b.y <= safeY && a.y >= safeY)) {
+      const t = (safeY - a.y) / dy;
+      xs.push(a.x + t * (b.x - a.x));
+    }
+  }
+
+  if (xs.length === 0) return null;
+  return side === 'maxX' ? Math.max(...xs) : Math.min(...xs);
+}
+
+/**
+ * Calcula la coordenada Y de intersección más extrema (`minY` o `maxY`)
+ * del contorno poligonal 2D en la abscisa `xTarget`.
+ */
+export function intersectContourVertical(
+  contour: ReadonlyArray<{ x: number; y: number }>,
+  xTarget: number,
+  side: 'minY' | 'maxY'
+): number | null {
+  if (!contour || contour.length < 3) return null;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (const p of contour) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+  }
+  const safeX = Math.min(maxX - 1e-4, Math.max(minX + 1e-4, xTarget));
+  const ys: number[] = [];
+  const n = contour.length;
+
+  for (let i = 0; i < n; i++) {
+    const a = contour[i];
+    const b = contour[(i + 1) % n];
+    const dx = b.x - a.x;
+    if (Math.abs(dx) < 1e-6) {
+      if (Math.abs(safeX - a.x) < 1e-3) {
+        ys.push(a.y, b.y);
+      }
+      continue;
+    }
+    if ((a.x <= safeX && b.x >= safeX) || (b.x <= safeX && a.x >= safeX)) {
+      const t = (safeX - a.x) / dx;
+      ys.push(a.y + t * (b.y - a.y));
+    }
+  }
+
+  if (ys.length === 0) return null;
+  return side === 'maxY' ? Math.max(...ys) : Math.min(...ys);
+}
+
 function segmentsIntersect(
   a1: THREE.Vector2,
   a2: THREE.Vector2,
@@ -725,7 +805,7 @@ export function buildHollowCopingGeometry(
     a.y + (b.y - a.y) * t,
   ];
 
-  const topY = 0.055;
+  const topY = 0.052;
   const bottomY = 0.0;
   let uAccum = 0;
 
@@ -761,13 +841,13 @@ export function buildHollowCopingGeometry(
     ];
 
     if (perfil === 'biselado') {
-      const bevelT = Math.min(0.14, 0.02 / safeWidth);
-      const bevelY = topY - 0.018;
+      const bevelT = Math.min(0.12, 0.015 / safeWidth);
+      const bevelY = topY - 0.015;
       const [b0x, b0y] = lerpPt(I0, O0, bevelT);
       const [b1x, b1y] = lerpPt(I1, O1, bevelT);
       const [uB0, uB1] = uTopAtV(bevelT);
 
-      // Canto interior vertical inferior -> chaflán 45°
+      // Canto interior vertical inferior -> chaflán limpio 45° (todo en y >= bottomY)
       pushQuad(
         [I0.x, bevelY, -I0.y],
         [I1.x, bevelY, -I1.y],
@@ -775,8 +855,8 @@ export function buildHollowCopingGeometry(
         [I0.x, bottomY, -I0.y],
         [uI0, 0],
         [uI1, 0],
-        [uI1, 0.05],
-        [uI0, 0.05]
+        [uI1, 0.04],
+        [uI0, 0.04]
       );
       pushQuad(
         [I0.x, bevelY, -I0.y],
@@ -788,7 +868,6 @@ export function buildHollowCopingGeometry(
         [uB1, bevelT],
         [uI1, 0]
       );
-      // Cara superior desde fin de chaflán hasta borde exterior
       pushQuad(
         [b0x, topY, -b0y],
         [O0.x, topY, -O0.y],
@@ -800,33 +879,55 @@ export function buildHollowCopingGeometry(
         [uB1, bevelT]
       );
     } else if (perfil === 'media_cana') {
-      const bullT = Math.min(0.18, 0.032 / safeWidth);
+      // Cuarto de caña suave de radio ~2.5 cm estrictamente dentro de [bottomY, topY]
+      const radius = Math.min(0.025, topY * 0.48, safeWidth * 0.14);
+      const bullT = radius / safeWidth;
+      const arcBaseY = topY - radius;
+
+      // Canto interior vertical inferior hasta arranque de la curva
+      pushQuad(
+        [I0.x, arcBaseY, -I0.y],
+        [I1.x, arcBaseY, -I1.y],
+        [I1.x, bottomY, -I1.y],
+        [I0.x, bottomY, -I0.y],
+        [uI0, 0],
+        [uI1, 0],
+        [uI1, 0.03],
+        [uI0, 0.03]
+      );
+
+      // Arco redondeado de 4 facetas entre theta=0 (borde interior vertical) y theta=PI/2 (cara superior)
+      const segments = 4;
+      for (let k = 0; k < segments; k++) {
+        const theta0 = (k / segments) * (Math.PI / 2);
+        const theta1 = ((k + 1) / segments) * (Math.PI / 2);
+        const t0 = (radius * (1 - Math.cos(theta0))) / safeWidth;
+        const t1 = (radius * (1 - Math.cos(theta1))) / safeWidth;
+        const y0 = arcBaseY + radius * Math.sin(theta0);
+        const y1 = arcBaseY + radius * Math.sin(theta1);
+
+        const [p0x, p0y] = lerpPt(I0, O0, t0);
+        const [p1x, p1y] = lerpPt(I1, O1, t0);
+        const [q0x, q0y] = lerpPt(I0, O0, t1);
+        const [q1x, q1y] = lerpPt(I1, O1, t1);
+        const [uP0, uP1] = uTopAtV(t0);
+        const [uQ0, uQ1] = uTopAtV(t1);
+
+        pushQuad(
+          [p0x, y0, -p0y],
+          [q0x, y1, -q0y],
+          [q1x, y1, -q1y],
+          [p1x, y0, -p1y],
+          [uP0, t0],
+          [uQ0, t1],
+          [uQ1, t1],
+          [uP1, t0]
+        );
+      }
+
       const [b0x, b0y] = lerpPt(I0, O0, bullT);
       const [b1x, b1y] = lerpPt(I1, O1, bullT);
       const [uB0, uB1] = uTopAtV(bullT);
-      const midY = topY * 0.52;
-      const overhang = 0.014;
-
-      // Arco redondeado (media caña) en 3 facetas suaves hacia el agua
-      const p0a: [number, number, number] = [I0.x, bottomY, -I0.y];
-      const p1a: [number, number, number] = [I1.x, bottomY, -I1.y];
-      const p0b: [number, number, number] = [I0.x - (O0.x - I0.x) * (overhang / safeWidth), midY, -(I0.y - (O0.y - I0.y) * (overhang / safeWidth))];
-      const p1b: [number, number, number] = [I1.x - (O1.x - I1.x) * (overhang / safeWidth), midY, -(I1.y - (O1.y - I1.y) * (overhang / safeWidth))];
-      const p0c: [number, number, number] = [I0.x, topY * 0.88, -I0.y];
-      const p1c: [number, number, number] = [I1.x, topY * 0.88, -I1.y];
-
-      pushQuad(p0b, p1b, p1a, p0a, [uI0, 0.04], [uI1, 0.04], [uI1, 0], [uI0, 0]);
-      pushQuad(p0c, p1c, p1b, p0b, [uI0, 0.02], [uI1, 0.02], [uI1, 0.04], [uI0, 0.04]);
-      pushQuad(
-        p0c,
-        [b0x, topY, -b0y],
-        [b1x, topY, -b1y],
-        p1c,
-        [uI0, 0],
-        [uB0, bullT],
-        [uB1, bullT],
-        [uI1, 0]
-      );
       pushQuad(
         [b0x, topY, -b0y],
         [O0.x, topY, -O0.y],

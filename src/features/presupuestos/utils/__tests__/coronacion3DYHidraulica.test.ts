@@ -470,4 +470,72 @@ describe('Cálculo hidráulico técnico y esquema 2D/3D hacia caseta', () => {
       }
     }
   });
+
+  test('media_cana y biselado mantienen todos sus vértices en la cota física [0, 0.055] m sin faldones colgantes', () => {
+    const perfiles: PerfilCoronacion[] = ['recto', 'biselado', 'media_cana'];
+    for (const shape of ['rectangular', 'romana', 'circular', 'rinon'] as PoolShapeType[]) {
+      const contour = createCenteredPoolContour(shape, sampleDims);
+      for (const perfil of perfiles) {
+        const geo = buildHollowCopingGeometry(contour, 0.36, perfil);
+        const pos = geo.getAttribute('position');
+        for (let i = 0; i < pos.count; i++) {
+          const y = pos.getY(i);
+          expect(y).toBeGreaterThanOrEqual(-0.001);
+          expect(y).toBeLessThanOrEqual(0.06);
+        }
+        geo.dispose();
+      }
+    }
+  });
+
+  test('en formas no rectangulares (romana, circular, rinon) los skimmers, impulsores y limpiafondos apoyan sobre el contorno real', () => {
+    const pointToSegDist = (
+      p: { x: number; y: number },
+      a: { x: number; y: number },
+      b: { x: number; y: number }
+    ) => {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const l2 = dx * dx + dy * dy;
+      if (l2 < 1e-10) return Math.hypot(p.x - a.x, p.y - a.y);
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
+      return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+    };
+
+    const distToContour = (
+      p: { x: number; y: number },
+      pts: ReadonlyArray<{ x: number; y: number }>
+    ) => {
+      let best = Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const d = pointToSegDist(p, pts[i], pts[(i + 1) % pts.length]);
+        if (d < best) best = d;
+      }
+      return best;
+    };
+
+    for (const shape of ['romana', 'circular', 'rinon'] as PoolShapeType[]) {
+      const contourData = createCenteredPoolContour(shape, sampleDims);
+      const svgContour = contourData.contour.map(p => ({ x: p.x, y: -p.y }));
+      const calc = calcularInstalacionHidraulica({
+        largo: contourData.bounds.width,
+        ancho: contourData.bounds.height,
+        volumenM3: 48,
+        config: {
+          distanciaCasetaM: 6,
+          ladoCaseta: 'extremo_profundo',
+          incluirHidraulicaEnPresupuesto: true,
+        },
+      });
+      const layout = computeHydraulicLayout2D(contourData.bounds, calc, svgContour);
+
+      for (const sk of layout.skimmers) {
+        expect(distToContour(sk, svgContour)).toBeLessThan(0.05);
+      }
+      for (const imp of layout.impulsores) {
+        expect(distToContour(imp, svgContour)).toBeLessThan(0.05);
+      }
+      expect(distToContour(layout.limpiafondos, svgContour)).toBeLessThan(0.05);
+    }
+  });
 });

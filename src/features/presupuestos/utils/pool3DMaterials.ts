@@ -518,16 +518,16 @@ export function resolveCopingMaterialDescriptor(input?: {
       baseColor: '#785a40',
       accentColor: '#5c422c',
       groutColor: '#3f2c1c',
-      roughness: 0.55,
-      metalness: 0.05,
+      roughness: 0.48,
+      metalness: 0.06,
       tileRepeatMeters: 0.85,
     },
     madera: {
       baseColor: '#9a6b42',
       accentColor: '#7c512d',
       groutColor: '#4e3118',
-      roughness: 0.64,
-      metalness: 0.03,
+      roughness: 0.72,
+      metalness: 0.02,
       tileRepeatMeters: 0.9,
     },
     hormigon: {
@@ -782,11 +782,11 @@ export function createProceduralCopingTexture(
     horizontalGrain: boolean
   ) => {
     if (desc.pattern === 'composite') {
-      // Composite WPC: micro-acanalado regular uniforme paralelo
-      ctx.globalAlpha = 0.16;
+      // Composite WPC: micro-acanalado tecnológico recto y uniforme sin veta curva
+      ctx.globalAlpha = 0.28;
       ctx.strokeStyle = desc.groutColor;
-      ctx.lineWidth = 1.1;
-      const flutes = horizontalGrain ? 7 : 6;
+      ctx.lineWidth = 1.15;
+      const flutes = horizontalGrain ? 9 : 7;
       for (let v = 0; v < flutes; v++) {
         ctx.beginPath();
         if (horizontalGrain) {
@@ -805,13 +805,13 @@ export function createProceduralCopingTexture(
     }
 
     if (desc.pattern === 'madera') {
-      // Madera: veta orgánica curva + nudo sutil natural
-      ctx.globalAlpha = 0.28;
+      // Madera natural: veta orgánica ondulada pronunciada + nudo ovalado
+      ctx.globalAlpha = 0.36;
       ctx.strokeStyle = desc.groutColor;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.75;
       const lines = horizontalGrain ? 5 : 4;
       for (let v = 0; v < lines; v++) {
-        const wave = (deterministicNoise(seed * 19 + v * 7) - 0.5) * 8;
+        const wave = (deterministicNoise(seed * 19 + v * 7) - 0.5) * 11;
         ctx.beginPath();
         if (horizontalGrain) {
           const yOff = y + ((v + 1) * h) / (lines + 1);
@@ -824,11 +824,11 @@ export function createProceduralCopingTexture(
         }
         ctx.stroke();
       }
-      ctx.globalAlpha = 0.18;
+      ctx.globalAlpha = 0.24;
       const kx = x + w * (0.25 + deterministicNoise(seed * 41) * 0.5);
       const ky = y + h * (0.25 + deterministicNoise(seed * 67) * 0.5);
       ctx.beginPath();
-      ctx.ellipse(kx, ky, horizontalGrain ? 7 : 3, horizontalGrain ? 3 : 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(kx, ky, horizontalGrain ? 8 : 3.5, horizontalGrain ? 3.5 : 8, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.globalAlpha = 1;
       return;
@@ -877,19 +877,25 @@ export function createProceduralCopingTexture(
   };
 
   if (disposicion === 'lamas_longitudinales') {
-    const slats = 4;
+    const slats = desc.pattern === 'composite' ? 5 : desc.pattern === 'madera' ? 3 : 4;
     const slatH = size / slats;
     ctx.fillStyle = desc.groutColor;
     ctx.fillRect(0, 0, size, size);
 
     for (let i = 0; i < slats; i++) {
-      const rnd = deterministicNoise(i * 23);
-      ctx.fillStyle = rnd > 0.6 ? desc.baseColor : rnd > 0.25 ? midTone : desc.accentColor;
-      ctx.fillRect(0, i * slatH + 2, size, slatH - 5);
+      if (desc.pattern === 'composite') {
+        // Composite WPC: uniformidad arquitectónica con variación mínima entre lamas y sin juntas transversales aleatorias
+        ctx.fillStyle = i % 2 === 0 ? desc.baseColor : midTone;
+        ctx.fillRect(0, i * slatH + 1.5, size, slatH - 3);
+      } else {
+        const rnd = deterministicNoise(i * 23);
+        ctx.fillStyle = rnd > 0.6 ? desc.baseColor : rnd > 0.25 ? midTone : desc.accentColor;
+        ctx.fillRect(0, i * slatH + 2, size, slatH - 5);
 
-      const jointX = ((i * 193 + 96) % (size - 40)) + 20;
-      ctx.fillStyle = desc.groutColor;
-      ctx.fillRect(jointX, i * slatH + 2, 3, slatH - 5);
+        const jointX = ((i * 193 + 96) % (size - 40)) + 20;
+        ctx.fillStyle = desc.groutColor;
+        ctx.fillRect(jointX, i * slatH + 2, 3, slatH - 5);
+      }
 
       drawMaterialDetail(0, i * slatH + 2, size, slatH - 5, i + 1, true);
     }
