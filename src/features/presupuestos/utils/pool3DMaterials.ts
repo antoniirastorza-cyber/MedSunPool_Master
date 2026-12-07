@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import * as THREE from 'three';
 import {
   DisposicionCoronacion,
@@ -30,6 +30,7 @@ export interface TileRepeatMetrics {
 }
 
 export interface CoatingMaterialDescriptor {
+  familia?: string;
   pattern: CoatingPattern;
   label: string;
   baseColor: string;
@@ -43,9 +44,11 @@ export interface CoatingMaterialDescriptor {
   formatoPiezaCm?: FormatoPiezaCm;
   waterTint: string;
   remoteUrl?: string;
+  textureKey: string;
 }
 
 export interface CopingMaterialDescriptor {
+  familia?: string;
   pattern: CopingPattern;
   disposicion: DisposicionCoronacion;
   perfil: PerfilCoronacion;
@@ -60,6 +63,7 @@ export interface CopingMaterialDescriptor {
   tileRepeatV: number;
   formatoPiezaCm?: FormatoPiezaCm;
   remoteUrl?: string;
+  textureKey: string;
 }
 
 export function computeTileRepeatMetrics(
@@ -319,7 +323,14 @@ export function resolveCoatingMaterialDescriptor(input?: {
     CoatingPattern,
     Omit<
       CoatingMaterialDescriptor,
-      'pattern' | 'label' | 'remoteUrl' | 'tileRepeatU' | 'tileRepeatV' | 'formatoPiezaCm'
+      | 'pattern'
+      | 'label'
+      | 'remoteUrl'
+      | 'tileRepeatU'
+      | 'tileRepeatV'
+      | 'formatoPiezaCm'
+      | 'familia'
+      | 'textureKey'
     >
   > = {
     liner: {
@@ -402,8 +413,22 @@ export function resolveCoatingMaterialDescriptor(input?: {
   const waterTint = customWaterTint || def.waterTint;
   const formatoPiezaCm = recubrimiento?.formatoPiezaCm;
   const repeatMetrics = computeTileRepeatMetrics(pattern, formatoPiezaCm);
+  const familia = recubrimiento?.familia || pattern;
+  const textureKey = [
+    familia,
+    pattern,
+    baseColor,
+    accentColor,
+    groutColor,
+    formatoPiezaCm?.largo ?? '',
+    formatoPiezaCm?.ancho ?? '',
+    repeatMetrics.repeatU.toFixed(4),
+    repeatMetrics.repeatV.toFixed(4),
+    remoteUrl || '',
+  ].join('|');
 
   return {
+    familia,
     pattern,
     label: recubrimiento?.nombre || impermeabilizacion?.nombre || defaultLabels[pattern],
     baseColor,
@@ -417,6 +442,7 @@ export function resolveCoatingMaterialDescriptor(input?: {
     formatoPiezaCm,
     waterTint,
     remoteUrl,
+    textureKey,
   };
 }
 
@@ -484,6 +510,8 @@ export function resolveCopingMaterialDescriptor(input?: {
       | 'tileRepeatU'
       | 'tileRepeatV'
       | 'formatoPiezaCm'
+      | 'familia'
+      | 'textureKey'
     >
   > = {
     composite: {
@@ -541,8 +569,24 @@ export function resolveCopingMaterialDescriptor(input?: {
       : 'losas_rectangulares');
   const perfil: PerfilCoronacion = coronacion?.perfilCoronacion || 'recto';
   const repeatMetrics = computeTileRepeatMetrics(pattern, formatoPiezaCm, disposicion);
+  const familia = coronacion?.familia || pattern;
+  const textureKey = [
+    familia,
+    pattern,
+    disposicion,
+    perfil,
+    baseColor,
+    accentColor,
+    groutColor,
+    formatoPiezaCm?.largo ?? '',
+    formatoPiezaCm?.ancho ?? '',
+    repeatMetrics.repeatU.toFixed(4),
+    repeatMetrics.repeatV.toFixed(4),
+    remoteUrl || '',
+  ].join('|');
 
   return {
+    familia,
     pattern,
     disposicion,
     perfil,
@@ -557,6 +601,7 @@ export function resolveCopingMaterialDescriptor(input?: {
     tileRepeatV: repeatMetrics.repeatV,
     formatoPiezaCm,
     remoteUrl,
+    textureKey,
   };
 }
 
@@ -736,24 +781,55 @@ export function createProceduralCopingTexture(
     seed: number,
     horizontalGrain: boolean
   ) => {
-    if (desc.pattern === 'composite' || desc.pattern === 'madera') {
-      ctx.globalAlpha = desc.pattern === 'madera' ? 0.25 : 0.14;
+    if (desc.pattern === 'composite') {
+      // Composite WPC: micro-acanalado regular uniforme paralelo
+      ctx.globalAlpha = 0.16;
       ctx.strokeStyle = desc.groutColor;
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.1;
+      const flutes = horizontalGrain ? 7 : 6;
+      for (let v = 0; v < flutes; v++) {
+        ctx.beginPath();
+        if (horizontalGrain) {
+          const yOff = y + ((v + 1) * h) / (flutes + 1);
+          ctx.moveTo(x + 2, yOff);
+          ctx.lineTo(x + w - 2, yOff);
+        } else {
+          const xOff = x + ((v + 1) * w) / (flutes + 1);
+          ctx.moveTo(xOff, y + 2);
+          ctx.lineTo(xOff, y + h - 2);
+        }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      return;
+    }
+
+    if (desc.pattern === 'madera') {
+      // Madera: veta orgánica curva + nudo sutil natural
+      ctx.globalAlpha = 0.28;
+      ctx.strokeStyle = desc.groutColor;
+      ctx.lineWidth = 1.6;
       const lines = horizontalGrain ? 5 : 4;
       for (let v = 0; v < lines; v++) {
+        const wave = (deterministicNoise(seed * 19 + v * 7) - 0.5) * 8;
         ctx.beginPath();
         if (horizontalGrain) {
           const yOff = y + ((v + 1) * h) / (lines + 1);
           ctx.moveTo(x + 2, yOff);
-          ctx.lineTo(x + w - 2, yOff + (deterministicNoise(seed * 10 + v) - 0.5) * 4);
+          ctx.bezierCurveTo(x + w * 0.33, yOff + wave, x + w * 0.66, yOff - wave, x + w - 2, yOff);
         } else {
           const xOff = x + ((v + 1) * w) / (lines + 1);
           ctx.moveTo(xOff, y + 2);
-          ctx.lineTo(xOff + (deterministicNoise(seed * 10 + v) - 0.5) * 4, y + h - 2);
+          ctx.bezierCurveTo(xOff + wave, y + h * 0.33, xOff - wave, y + h * 0.66, xOff, y + h - 2);
         }
         ctx.stroke();
       }
+      ctx.globalAlpha = 0.18;
+      const kx = x + w * (0.25 + deterministicNoise(seed * 41) * 0.5);
+      const ky = y + h * (0.25 + deterministicNoise(seed * 67) * 0.5);
+      ctx.beginPath();
+      ctx.ellipse(kx, ky, horizontalGrain ? 7 : 3, horizontalGrain ? 3 : 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.globalAlpha = 1;
       return;
     }
@@ -910,30 +986,34 @@ export function createWaterBumpTexture(): THREE.CanvasTexture | null {
  * intenta cargarla con crossOrigin="anonymous" con fallback silencioso.
  */
 export function useSafeCoatingTexture(desc: CoatingMaterialDescriptor): THREE.Texture | null {
-  const [texture, setTexture] = useState<THREE.Texture | null>(() =>
-    createProceduralCoatingTexture(desc)
-  );
+  const procedural = useMemo(() => createProceduralCoatingTexture(desc), [desc.textureKey]);
+  const [remoteState, setRemoteState] = useState<{
+    key: string;
+    texture: THREE.Texture;
+  } | null>(null);
 
   useEffect(() => {
-    let active = true;
-    const procedural = createProceduralCoatingTexture(desc);
-    setTexture(procedural);
+    return () => {
+      procedural?.dispose();
+    };
+  }, [procedural]);
 
+  useEffect(() => {
     if (!desc.remoteUrl || typeof Image === 'undefined') {
-      return () => {
-        active = false;
-        procedural?.dispose();
-      };
+      setRemoteState(null);
+      return;
     }
 
+    let active = true;
     let remoteTex: THREE.Texture | null = null;
+    const targetKey = desc.textureKey;
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       if (!active) return;
       remoteTex = new THREE.Texture(img);
       configureTexture(remoteTex, desc.tileRepeatU, desc.tileRepeatV, true);
-      setTexture(remoteTex);
+      setRemoteState({ key: targetKey, texture: remoteTex });
     };
     img.onerror = () => {
       // Mantiene la textura procedural sin romper WebGL ni contaminar la consola
@@ -942,48 +1022,42 @@ export function useSafeCoatingTexture(desc: CoatingMaterialDescriptor): THREE.Te
 
     return () => {
       active = false;
-      procedural?.dispose();
       remoteTex?.dispose();
     };
-  }, [
-    desc.pattern,
-    desc.baseColor,
-    desc.accentColor,
-    desc.groutColor,
-    desc.tileRepeatMeters,
-    desc.tileRepeatU,
-    desc.tileRepeatV,
-    desc.remoteUrl,
-  ]);
+  }, [desc.textureKey, desc.remoteUrl, desc.tileRepeatU, desc.tileRepeatV]);
 
-  return texture;
+  return remoteState && remoteState.key === desc.textureKey ? remoteState.texture : procedural;
 }
 
 export function useSafeCopingTexture(desc: CopingMaterialDescriptor): THREE.Texture | null {
-  const [texture, setTexture] = useState<THREE.Texture | null>(() =>
-    createProceduralCopingTexture(desc)
-  );
+  const procedural = useMemo(() => createProceduralCopingTexture(desc), [desc.textureKey]);
+  const [remoteState, setRemoteState] = useState<{
+    key: string;
+    texture: THREE.Texture;
+  } | null>(null);
 
   useEffect(() => {
-    let active = true;
-    const procedural = createProceduralCopingTexture(desc);
-    setTexture(procedural);
+    return () => {
+      procedural?.dispose();
+    };
+  }, [procedural]);
 
+  useEffect(() => {
     if (!desc.remoteUrl || typeof Image === 'undefined') {
-      return () => {
-        active = false;
-        procedural?.dispose();
-      };
+      setRemoteState(null);
+      return;
     }
 
+    let active = true;
     let remoteTex: THREE.Texture | null = null;
+    const targetKey = desc.textureKey;
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       if (!active) return;
       remoteTex = new THREE.Texture(img);
       configureTexture(remoteTex, desc.tileRepeatU, desc.tileRepeatV, true);
-      setTexture(remoteTex);
+      setRemoteState({ key: targetKey, texture: remoteTex });
     };
     img.onerror = () => {
       // Mantiene la textura procedural
@@ -992,21 +1066,9 @@ export function useSafeCopingTexture(desc: CopingMaterialDescriptor): THREE.Text
 
     return () => {
       active = false;
-      procedural?.dispose();
       remoteTex?.dispose();
     };
-  }, [
-    desc.pattern,
-    desc.disposicion,
-    desc.perfil,
-    desc.baseColor,
-    desc.accentColor,
-    desc.groutColor,
-    desc.tileRepeatMeters,
-    desc.tileRepeatU,
-    desc.tileRepeatV,
-    desc.remoteUrl,
-  ]);
+  }, [desc.textureKey, desc.remoteUrl, desc.tileRepeatU, desc.tileRepeatV]);
 
-  return texture;
+  return remoteState && remoteState.key === desc.textureKey ? remoteState.texture : procedural;
 }

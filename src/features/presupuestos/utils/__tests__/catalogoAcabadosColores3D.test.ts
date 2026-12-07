@@ -7,7 +7,11 @@ import {
   RECUBRIMIENTO_FAMILIAS_META,
 } from '../../../../data/acabadosCatalogoBase';
 import {
+  buildIsolatedAcabadoSelection,
+  FamilyPreferencesSnapshot,
   formatFormatoPiezaLabel,
+  getDefaultCoronacionConfig,
+  getDefaultRecubrimientoFormato,
   groupAcabadosByFamily,
   HEX_COLOR_REGEX,
   normalizeAcabadosCatalog,
@@ -296,5 +300,134 @@ describe('Catálogo Maestro de Acabados (59 modelos, 3 gamas) y Colores 3D', () 
     expect(corLine?.descripcion).toBe('Formato pieza: 80×33 cm');
     expect(desglose.recubrimiento).toBe(5984);
     expect(desglose.coronacion).toBe(1248);
+  });
+
+  test('aislamiento por familia: Composite → Madera → Composite, Piedra/Hormigón y Gresite → Porcelánico → Gresite sin arrastre', () => {
+    // 1. Defaults puros por familia
+    expect(getDefaultCoronacionConfig('composite')).toEqual({
+      disposicion: 'lamas_longitudinales',
+      perfil: 'recto',
+      formatoPiezaCm: { largo: 100, ancho: 33, etiqueta: '100×33 cm' },
+    });
+    expect(getDefaultCoronacionConfig('madera')).toEqual({
+      disposicion: 'lamas_longitudinales',
+      perfil: 'recto',
+      formatoPiezaCm: { largo: 100, ancho: 33, etiqueta: '100×33 cm' },
+    });
+    expect(getDefaultCoronacionConfig('hormigon')).toEqual({
+      disposicion: 'losas_rectangulares',
+      perfil: 'recto',
+      formatoPiezaCm: { largo: 60, ancho: 33, etiqueta: '60×33 cm' },
+    });
+    expect(getDefaultCoronacionConfig('piedra_natural')).toEqual({
+      disposicion: 'losas_rectangulares',
+      perfil: 'recto',
+      formatoPiezaCm: { largo: 60, ancho: 33, etiqueta: '60×33 cm' },
+    });
+
+    expect(getDefaultRecubrimientoFormato('gresite')?.etiqueta).toBe('2,5×2,5 cm');
+    expect(getDefaultRecubrimientoFormato('porcelanico')?.etiqueta).toBe('60×60 cm');
+    expect(getDefaultRecubrimientoFormato('liner')).toBeUndefined();
+    expect(getDefaultRecubrimientoFormato('microcemento')).toBeUndefined();
+
+    // 2. Ciclo Composite -> Madera (modificada a lamas_transversales + 60x60 + biselado) -> Composite
+    const corGroups = groupAcabadosByFamily(
+      normalizeAcabadosCatalog([...CORONACIONES_CATALOGO_BASE], 'coronacion'),
+      'coronacion'
+    );
+    const compositeModel = corGroups.find(g => g.familia === 'composite')!.items[0];
+    const maderaModel = corGroups.find(g => g.familia === 'madera')!.items[0];
+    const piedraModel = corGroups.find(g => g.familia === 'piedra_natural')!.items[0];
+    const hormigonModel = corGroups.find(g => g.familia === 'hormigon')!.items[0];
+
+    const prefs: Record<string, FamilyPreferencesSnapshot> = {};
+
+    const compositeInit = buildIsolatedAcabadoSelection(compositeModel, prefs['composite']);
+    const compositeInitMat = toPresupuestoMaterial(compositeInit);
+    const compositeInitDesc = resolveCopingMaterialDescriptor({ coronacion: compositeInitMat });
+
+    // Usuario cambia a Madera y personaliza sus opciones en Madera
+    const maderaCustom = buildIsolatedAcabadoSelection(maderaModel, {
+      disposicionCoronacion: 'lamas_transversales',
+      perfilCoronacion: 'biselado',
+      formatoPiezaCm: { largo: 60, ancho: 60, etiqueta: '60×60 cm' },
+    });
+    prefs['madera'] = {
+      disposicionCoronacion: maderaCustom.disposicionCoronacion,
+      perfilCoronacion: maderaCustom.perfilCoronacion,
+      formatoPiezaCm: maderaCustom.formatoPiezaCm,
+    };
+    const maderaDesc = resolveCopingMaterialDescriptor({
+      coronacion: toPresupuestoMaterial(maderaCustom),
+    });
+
+    // Vuelve a Composite -> debe producir exactamente la misma disposición, formato, textura y textureKey iniciales
+    const compositeReturn = buildIsolatedAcabadoSelection(compositeModel, prefs['composite']);
+    const compositeReturnDesc = resolveCopingMaterialDescriptor({
+      coronacion: toPresupuestoMaterial(compositeReturn),
+    });
+
+    expect(compositeReturn.disposicionCoronacion).toBe('lamas_longitudinales');
+    expect(compositeReturn.perfilCoronacion).toBe('recto');
+    expect(compositeReturn.formatoPiezaCm?.etiqueta).toBe('100×33 cm');
+    expect(compositeReturnDesc.pattern).toBe('composite');
+    expect(maderaDesc.pattern).toBe('madera');
+    expect(compositeReturnDesc.textureKey).toBe(compositeInitDesc.textureKey);
+    expect(compositeReturnDesc.textureKey).not.toBe(maderaDesc.textureKey);
+
+    // 3. Piedra Natural -> Madera -> Piedra Natural y Hormigón -> Composite -> Hormigón jamás heredan lamas
+    const piedra1 = buildIsolatedAcabadoSelection(piedraModel, prefs['piedra_natural']);
+    expect(piedra1.disposicionCoronacion).toBe('losas_rectangulares');
+    expect(piedra1.formatoPiezaCm?.etiqueta).toBe('60×33 cm');
+
+    const piedraAfterMadera = buildIsolatedAcabadoSelection(piedraModel, prefs['piedra_natural']);
+    const piedraDesc = resolveCopingMaterialDescriptor({
+      coronacion: toPresupuestoMaterial(piedraAfterMadera),
+    });
+    expect(piedraAfterMadera.disposicionCoronacion).toBe('losas_rectangulares');
+    expect(piedraAfterMadera.formatoPiezaCm?.etiqueta).toBe('60×33 cm');
+    expect(piedraDesc.disposicion).toBe('losas_rectangulares');
+    expect(piedraDesc.pattern).toBe('piedra');
+
+    const hormigonAfterComposite = buildIsolatedAcabadoSelection(hormigonModel, prefs['hormigon']);
+    const hormigonDesc = resolveCopingMaterialDescriptor({
+      coronacion: toPresupuestoMaterial(hormigonAfterComposite),
+    });
+    expect(hormigonAfterComposite.disposicionCoronacion).toBe('losas_rectangulares');
+    expect(hormigonAfterComposite.formatoPiezaCm?.etiqueta).toBe('60×33 cm');
+    expect(hormigonDesc.disposicion).toBe('losas_rectangulares');
+    expect(hormigonDesc.pattern).toBe('hormigon');
+
+    // 4. Recubrimientos: Gresite -> Porcelánico (60×120 cm) -> Gresite restaura 2,5×2,5 cm
+    const recGroups = groupAcabadosByFamily(
+      normalizeAcabadosCatalog([...RECUBRIMIENTOS_CATALOGO_BASE], 'recubrimiento'),
+      'recubrimiento'
+    );
+    const gresiteModel = recGroups.find(g => g.familia === 'gresite')!.items[0];
+    const porcModel = recGroups.find(g => g.familia === 'porcelanico')!.items[0];
+    const linerModel = recGroups.find(g => g.familia === 'liner')!.items[0];
+
+    const gresiteInit = buildIsolatedAcabadoSelection(gresiteModel, prefs['gresite']);
+    const gresiteInitDesc = resolveCoatingMaterialDescriptor({
+      recubrimiento: toPresupuestoMaterial(gresiteInit),
+    });
+
+    const porcCustom = buildIsolatedAcabadoSelection(porcModel, {
+      formatoPiezaCm: PORCELANICO_FORMATOS_CM[3], // 60×120 cm
+    });
+    prefs['porcelanico'] = { formatoPiezaCm: porcCustom.formatoPiezaCm };
+    expect(porcCustom.formatoPiezaCm?.etiqueta).toBe('60×120 cm');
+
+    const gresiteReturn = buildIsolatedAcabadoSelection(gresiteModel, prefs['gresite']);
+    const gresiteReturnDesc = resolveCoatingMaterialDescriptor({
+      recubrimiento: toPresupuestoMaterial(gresiteReturn),
+    });
+    expect(gresiteReturn.formatoPiezaCm?.etiqueta).toBe('2,5×2,5 cm');
+    expect(gresiteReturnDesc.textureKey).toBe(gresiteInitDesc.textureKey);
+
+    // Liner jamás hereda formato de baldosa
+    const linerAfterPorc = buildIsolatedAcabadoSelection(linerModel, prefs['liner']);
+    expect(linerAfterPorc.formatoPiezaCm).toBeUndefined();
+    expect(toPresupuestoMaterial(linerAfterPorc, PORCELANICO_FORMATOS_CM[3]).formatoPiezaCm).toBeUndefined();
   });
 });

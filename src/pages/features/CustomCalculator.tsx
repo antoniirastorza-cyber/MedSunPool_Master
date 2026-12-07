@@ -60,6 +60,7 @@ import {
 } from '../../features/presupuestos/types/presupuestos';
 import {
   formatFormatoPiezaLabel,
+  getDefaultCoronacionConfig,
   getDisposicionCoronacionLabel,
   getPerfilCoronacionLabel,
   normalizeAcabadosCatalog,
@@ -134,10 +135,10 @@ const CustomCalculator: React.FC = () => {
   });
   const [coatingFormat, setCoatingFormat] = useState<FormatoPiezaCm | undefined>(undefined);
   const [copingFormat, setCopingFormat] = useState<FormatoPiezaCm | undefined>(undefined);
-  const [copingDisposicion, setCopingDisposicion] = useState<DisposicionCoronacion>(
-    'losas_rectangulares'
-  );
-  const [copingPerfil, setCopingPerfil] = useState<PerfilCoronacion>('recto');
+  const [copingDisposicion, setCopingDisposicion] = useState<
+    DisposicionCoronacion | undefined
+  >(undefined);
+  const [copingPerfil, setCopingPerfil] = useState<PerfilCoronacion | undefined>(undefined);
   const [hidraulicaConfig, setHidraulicaConfig] =
     useState<ConfiguracionHidraulica>(DEFAULT_HIDRAULICA_CONFIG);
   const [extraSkimmers, setExtraSkimmers] = useState<number>(0);
@@ -446,8 +447,16 @@ const CustomCalculator: React.FC = () => {
             : '',
           coatingFormat ? `Formato recubrimiento: ${formatFormatoPiezaLabel(coatingFormat)}` : '',
           copingFormat ? `Formato coronación: ${formatFormatoPiezaLabel(copingFormat)}` : '',
-          `Disposición coronación: ${getDisposicionCoronacionLabel(copingDisposicion)}`,
-          `Canto coronación: ${getPerfilCoronacionLabel(copingPerfil)}`,
+          selectedCopingItem
+            ? `Disposición coronación: ${getDisposicionCoronacionLabel(
+                copingDisposicion ?? getDefaultCoronacionConfig(selectedCopingItem.familia).disposicion
+              )}`
+            : '',
+          selectedCopingItem
+            ? `Canto coronación: ${getPerfilCoronacionLabel(
+                copingPerfil ?? getDefaultCoronacionConfig(selectedCopingItem.familia).perfil
+              )}`
+            : '',
           `Hidráulica: caseta a ${hidraulicaCalculo.distanciaCasetaM}m (${hidraulicaCalculo.metrosTotalesM}m PVC Ø${hidraulicaCalculo.diametroAspiracionMm}/${hidraulicaCalculo.diametroImpulsionMm}mm)`,
         ]
           .filter(Boolean)
@@ -841,14 +850,11 @@ const CustomCalculator: React.FC = () => {
                   onDisposicionChange={setCopingDisposicion}
                   onPerfilChange={setCopingPerfil}
                   onSelect={item => {
+                    const def = getDefaultCoronacionConfig(item.familia);
                     setSelectedIds(prev => ({ ...prev, coronacion: item.id }));
-                    setCopingFormat(item.formatoPiezaCm);
-                    if (item.disposicionCoronacion) {
-                      setCopingDisposicion(item.disposicionCoronacion);
-                    }
-                    if (item.perfilCoronacion) {
-                      setCopingPerfil(item.perfilCoronacion);
-                    }
+                    setCopingFormat(item.formatoPiezaCm ?? def.formatoPiezaCm);
+                    setCopingDisposicion(item.disposicionCoronacion ?? def.disposicion);
+                    setCopingPerfil(item.perfilCoronacion ?? def.perfil);
                   }}
                   medida={metrics.perimeter}
                   compact

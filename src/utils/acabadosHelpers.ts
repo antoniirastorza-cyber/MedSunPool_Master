@@ -274,11 +274,44 @@ export const PERFILES_CORONACION: readonly {
   { id: 'biselado', label: 'Biselado' },
 ] as const;
 
-export function getDefaultDisposicionCoronacion(familia: string): DisposicionCoronacion {
-  if (familia === 'composite' || familia === 'madera') {
-    return 'lamas_longitudinales';
+export interface DefaultCoronacionConfig {
+  disposicion: DisposicionCoronacion;
+  perfil: PerfilCoronacion;
+  formatoPiezaCm: FormatoPiezaCm;
+}
+
+export interface FamilyPreferencesSnapshot {
+  formatoPiezaCm?: FormatoPiezaCm;
+  disposicionCoronacion?: DisposicionCoronacion;
+  perfilCoronacion?: PerfilCoronacion;
+}
+
+export function getDefaultCoronacionConfig(familia: string): DefaultCoronacionConfig {
+  const key = normalizeFamiliaKey(familia, 'coronacion');
+  if (key === 'composite' || key === 'madera') {
+    return {
+      disposicion: 'lamas_longitudinales',
+      perfil: 'recto',
+      formatoPiezaCm: { ...CORONACION_FORMATOS_CM[3] }, // 100×33 cm
+    };
   }
-  return 'losas_rectangulares';
+  // hormigon | piedra_natural | fallback
+  return {
+    disposicion: 'losas_rectangulares',
+    perfil: 'recto',
+    formatoPiezaCm: { ...CORONACION_FORMATOS_CM[1] }, // 60×33 cm
+  };
+}
+
+export function getDefaultRecubrimientoFormato(familia: string): FormatoPiezaCm | undefined {
+  const key = normalizeFamiliaKey(familia, 'recubrimiento');
+  if (key === 'porcelanico') return { ...PORCELANICO_FORMATOS_CM[2] }; // 60×60 cm
+  if (key === 'gresite') return { ...GRESITE_FORMATOS_CM[0] }; // 2,5×2,5 cm
+  return undefined; // liner / microcemento: superficie continua sin rejilla de baldosa
+}
+
+export function getDefaultDisposicionCoronacion(familia: string): DisposicionCoronacion {
+  return getDefaultCoronacionConfig(familia).disposicion;
 }
 
 export function getDisposicionCoronacionLabel(disposicion?: DisposicionCoronacion): string {
@@ -300,8 +333,9 @@ export function getFormatosPresetsParaFamilia(
   tipo: 'recubrimiento' | 'coronacion'
 ): FormatoPiezaCm[] {
   if (tipo === 'recubrimiento') {
-    if (familia === 'porcelanico') return [...PORCELANICO_FORMATOS_CM];
-    if (familia === 'gresite') return [...GRESITE_FORMATOS_CM];
+    const key = normalizeFamiliaKey(familia, 'recubrimiento');
+    if (key === 'porcelanico') return [...PORCELANICO_FORMATOS_CM];
+    if (key === 'gresite') return [...GRESITE_FORMATOS_CM];
     return [];
   }
   return [...CORONACION_FORMATOS_CM];
@@ -312,14 +346,46 @@ export function getDefaultFormatoPieza(
   tipo: 'recubrimiento' | 'coronacion'
 ): FormatoPiezaCm | undefined {
   if (tipo === 'recubrimiento') {
-    if (familia === 'porcelanico') return { ...PORCELANICO_FORMATOS_CM[2] }; // 60×60 cm
-    if (familia === 'gresite') return { ...GRESITE_FORMATOS_CM[0] }; // 2,5×2,5 cm
-    return undefined;
+    return getDefaultRecubrimientoFormato(familia);
   }
-  if (familia === 'composite' || familia === 'madera') {
-    return { ...CORONACION_FORMATOS_CM[3] }; // 100×33 cm
+  return getDefaultCoronacionConfig(familia).formatoPiezaCm;
+}
+
+/**
+ * Construye una selección de acabado completamente aislada de cualquier familia previa:
+ * utiliza exclusivamente las preferencias guardadas para esa familia o sus valores por defecto.
+ */
+export function buildIsolatedAcabadoSelection(
+  targetModel: AcabadoSelectableItem,
+  savedFamilyPrefs?: FamilyPreferencesSnapshot
+): AcabadoSelectableItem {
+  if (targetModel.tipo === 'coronacion') {
+    const defaults = getDefaultCoronacionConfig(targetModel.familia);
+    return {
+      ...targetModel,
+      formatoPiezaCm: savedFamilyPrefs?.formatoPiezaCm
+        ? { ...savedFamilyPrefs.formatoPiezaCm }
+        : { ...defaults.formatoPiezaCm },
+      disposicionCoronacion: savedFamilyPrefs?.disposicionCoronacion ?? defaults.disposicion,
+      perfilCoronacion: savedFamilyPrefs?.perfilCoronacion ?? defaults.perfil,
+    };
   }
-  return { ...CORONACION_FORMATOS_CM[1] }; // 60×33 cm
+
+  const presets = getFormatosPresetsParaFamilia(targetModel.familia, 'recubrimiento');
+  const defaultFmt = getDefaultRecubrimientoFormato(targetModel.familia);
+  return {
+    ...targetModel,
+    formatoPiezaCm:
+      presets.length === 0
+        ? undefined
+        : savedFamilyPrefs?.formatoPiezaCm
+          ? { ...savedFamilyPrefs.formatoPiezaCm }
+          : defaultFmt
+            ? { ...defaultFmt }
+            : undefined,
+    disposicionCoronacion: undefined,
+    perfilCoronacion: undefined,
+  };
 }
 
 export function formatFormatoPiezaLabel(formato?: FormatoPiezaCm | null): string {
@@ -596,6 +662,17 @@ export function toPresupuestoMaterial(
   disposicionOverride?: DisposicionCoronacion,
   perfilOverride?: PerfilCoronacion
 ): Material {
+  const isCoronacion = item.tipo === 'coronacion';
+  const copingDefaults = isCoronacion ? getDefaultCoronacionConfig(item.familia) : undefined;
+  const coatingPresets = isCoronacion
+    ? null
+    : getFormatosPresetsParaFamilia(item.familia, 'recubrimiento');
+  const resolvedFormato = isCoronacion
+    ? formatoOverride ?? item.formatoPiezaCm ?? copingDefaults?.formatoPiezaCm
+    : coatingPresets && coatingPresets.length > 0
+      ? formatoOverride ?? item.formatoPiezaCm ?? getDefaultRecubrimientoFormato(item.familia)
+      : undefined;
+
   return {
     id: item.id,
     nombre: item.nombre,
@@ -614,8 +691,12 @@ export function toPresupuestoMaterial(
     fabricante: item.fabricante,
     serie: item.serie,
     urlFabricante: item.urlFabricante,
-    formatoPiezaCm: formatoOverride ?? item.formatoPiezaCm,
-    disposicionCoronacion: disposicionOverride ?? item.disposicionCoronacion,
-    perfilCoronacion: perfilOverride ?? item.perfilCoronacion,
+    formatoPiezaCm: resolvedFormato ? { ...resolvedFormato } : undefined,
+    disposicionCoronacion: isCoronacion
+      ? disposicionOverride ?? item.disposicionCoronacion ?? copingDefaults?.disposicion
+      : undefined,
+    perfilCoronacion: isCoronacion
+      ? perfilOverride ?? item.perfilCoronacion ?? copingDefaults?.perfil
+      : undefined,
   };
 }

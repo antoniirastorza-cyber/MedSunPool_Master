@@ -10,8 +10,11 @@ import {
   AcabadoFamilyGroup,
   AcabadoSelectableItem,
   DISPOSICIONES_CORONACION,
+  FamilyPreferencesSnapshot,
   PERFILES_CORONACION,
+  buildIsolatedAcabadoSelection,
   formatFormatoPiezaLabel,
+  getDefaultCoronacionConfig,
   getDefaultDisposicionCoronacion,
   getDefaultFormatoPieza,
   getFormatosPresetsParaFamilia,
@@ -149,12 +152,31 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
 
   const prevSelectedIdRef = useRef<string | undefined>(selectedId);
   const lastSelectedByFamiliaRef = useRef<Record<string, string>>({});
+  const prefsByFamiliaRef = useRef<Record<string, FamilyPreferencesSnapshot>>({});
 
-  // Sincroniza activeFamilia SOLO cuando selectedId cambia desde fuera (ej. carga inicial o borrador),
-  // nunca revirtiendo el clic manual del usuario en otra tarjeta de familia.
+  // Sincroniza activeFamilia y preferencias SOLO dentro de selectedItem.familia,
+  // nunca revirtiendo el clic manual del usuario ni contaminando otra familia.
   useEffect(() => {
     if (selectedItem?.familia) {
       lastSelectedByFamiliaRef.current[selectedItem.familia] = selectedItem.id;
+      const presets = getFormatosPresetsParaFamilia(selectedItem.familia, tipo);
+      const validPropFormato =
+        presets.length > 0 &&
+        selectedFormato &&
+        selectedFormato.largo > 0 &&
+        selectedFormato.ancho > 0
+          ? { ...selectedFormato }
+          : undefined;
+      prefsByFamiliaRef.current[selectedItem.familia] = {
+        formatoPiezaCm: validPropFormato ?? getDefaultFormatoPieza(selectedItem.familia, tipo),
+        ...(tipo === 'coronacion'
+          ? {
+              disposicionCoronacion:
+                selectedDisposicion ?? getDefaultDisposicionCoronacion(selectedItem.familia),
+              perfilCoronacion: selectedPerfil ?? 'recto',
+            }
+          : {}),
+      };
     }
 
     if (selectedId !== prevSelectedIdRef.current) {
@@ -165,7 +187,16 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
     } else if (!activeFamilia && groups[0]?.familia) {
       setActiveFamilia(groups[0].familia);
     }
-  }, [selectedId, selectedItem, groups, activeFamilia]);
+  }, [
+    selectedId,
+    selectedItem,
+    selectedFormato,
+    selectedDisposicion,
+    selectedPerfil,
+    tipo,
+    groups,
+    activeFamilia,
+  ]);
 
   const currentGroup = useMemo(
     () => groups.find(g => g.familia === activeFamilia) || groups[0],
@@ -184,128 +215,153 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
     [currentGroup, tipo]
   );
 
+  const isSelectedInCurrentGroup = Boolean(
+    selectedItem && currentGroup && selectedItem.familia === currentGroup.familia
+  );
+
   const activeFormato = useMemo(() => {
-    if (formatPresets.length === 0) return undefined;
-    if (selectedFormato && selectedFormato.largo > 0 && selectedFormato.ancho > 0) {
+    if (formatPresets.length === 0 || !currentGroup) return undefined;
+    if (isSelectedInCurrentGroup && selectedFormato && selectedFormato.largo > 0 && selectedFormato.ancho > 0) {
       return selectedFormato;
     }
-    return currentGroup ? getDefaultFormatoPieza(currentGroup.familia, tipo) : undefined;
-  }, [formatPresets.length, selectedFormato, currentGroup, tipo]);
+    const saved = prefsByFamiliaRef.current[currentGroup.familia]?.formatoPiezaCm;
+    if (saved && saved.largo > 0 && saved.ancho > 0) {
+      return saved;
+    }
+    return getDefaultFormatoPieza(currentGroup.familia, tipo);
+  }, [formatPresets.length, isSelectedInCurrentGroup, selectedFormato, currentGroup, tipo]);
 
   const activeDisposicion: DisposicionCoronacion | undefined = useMemo(() => {
-    if (tipo !== 'coronacion') return undefined;
+    if (tipo !== 'coronacion' || !currentGroup) return undefined;
+    if (isSelectedInCurrentGroup && selectedDisposicion) {
+      return selectedDisposicion;
+    }
     return (
-      selectedDisposicion ||
-      (currentGroup ? getDefaultDisposicionCoronacion(currentGroup.familia) : 'losas_rectangulares')
+      prefsByFamiliaRef.current[currentGroup.familia]?.disposicionCoronacion ||
+      getDefaultDisposicionCoronacion(currentGroup.familia)
     );
-  }, [tipo, selectedDisposicion, currentGroup]);
+  }, [tipo, currentGroup, isSelectedInCurrentGroup, selectedDisposicion]);
 
   const activePerfil: PerfilCoronacion | undefined = useMemo(() => {
-    if (tipo !== 'coronacion') return undefined;
-    return selectedPerfil || 'recto';
-  }, [tipo, selectedPerfil]);
+    if (tipo !== 'coronacion' || !currentGroup) return undefined;
+    if (isSelectedInCurrentGroup && selectedPerfil) {
+      return selectedPerfil;
+    }
+    return (
+      prefsByFamiliaRef.current[currentGroup.familia]?.perfilCoronacion ||
+      getDefaultCoronacionConfig(currentGroup.familia).perfil
+    );
+  }, [tipo, currentGroup, isSelectedInCurrentGroup, selectedPerfil]);
+
+  const emitUpdatedForCurrentGroup = (patch: FamilyPreferencesSnapshot) => {
+    if (!currentGroup) return;
+    const baseItem =
+      selectedItem && selectedItem.familia === currentGroup.familia
+        ? selectedItem
+        : currentGroup.items.find(i => i.id === lastSelectedByFamiliaRef.current[currentGroup.familia]) ||
+          currentGroup.items[0];
+    if (!baseItem) return;
+
+    const mergedPrefs: FamilyPreferencesSnapshot = {
+      ...prefsByFamiliaRef.current[currentGroup.familia],
+      ...patch,
+    };
+    prefsByFamiliaRef.current[currentGroup.familia] = mergedPrefs;
+    const resolved = buildIsolatedAcabadoSelection(baseItem, mergedPrefs);
+    prevSelectedIdRef.current = resolved.id;
+    lastSelectedByFamiliaRef.current[currentGroup.familia] = resolved.id;
+    onSelect(resolved);
+  };
 
   const applyFormat = (nextFormat: FormatoPiezaCm | undefined) => {
-    onFormatoChange?.(nextFormat);
-    if (selectedItem && currentGroup && selectedItem.familia === currentGroup.familia) {
-      onSelect({
-        ...selectedItem,
-        formatoPiezaCm: nextFormat,
-        ...(tipo === 'coronacion'
-          ? {
-              disposicionCoronacion: activeDisposicion,
-              perfilCoronacion: activePerfil,
-            }
-          : {}),
-      });
-    }
+    emitUpdatedForCurrentGroup({
+      formatoPiezaCm: nextFormat,
+      ...(tipo === 'coronacion'
+        ? {
+            disposicionCoronacion: activeDisposicion,
+            perfilCoronacion: activePerfil,
+          }
+        : {}),
+    });
   };
 
   const applyDisposicion = (nextDisp: DisposicionCoronacion) => {
-    onDisposicionChange?.(nextDisp);
-    if (selectedItem && currentGroup && selectedItem.familia === currentGroup.familia) {
-      onSelect({
-        ...selectedItem,
-        formatoPiezaCm: activeFormato,
-        disposicionCoronacion: nextDisp,
-        perfilCoronacion: activePerfil,
-      });
-    }
+    emitUpdatedForCurrentGroup({
+      formatoPiezaCm: activeFormato,
+      disposicionCoronacion: nextDisp,
+      perfilCoronacion: activePerfil,
+    });
   };
 
   const applyPerfil = (nextPerfil: PerfilCoronacion) => {
-    onPerfilChange?.(nextPerfil);
-    if (selectedItem && currentGroup && selectedItem.familia === currentGroup.familia) {
-      onSelect({
-        ...selectedItem,
-        formatoPiezaCm: activeFormato,
-        disposicionCoronacion: activeDisposicion,
-        perfilCoronacion: nextPerfil,
-      });
-    }
+    emitUpdatedForCurrentGroup({
+      formatoPiezaCm: activeFormato,
+      disposicionCoronacion: activeDisposicion,
+      perfilCoronacion: nextPerfil,
+    });
   };
 
   const handleSelectFamily = (group: AcabadoFamilyGroup) => {
     setActiveFamilia(group.familia);
     setActiveGama('Todas');
-    setCustomOpen(false);
 
     const lastId = lastSelectedByFamiliaRef.current[group.familia];
     const targetModel = group.items.find(i => i.id === lastId) || group.items[0];
     if (!targetModel) return;
 
-    const newFamilyPresets = getFormatosPresetsParaFamilia(group.familia, tipo);
-    const nextFormat =
-      newFamilyPresets.length > 0
-        ? tipo === 'coronacion' && selectedFormato && selectedFormato.largo > 0 && selectedFormato.ancho > 0
-          ? selectedFormato
-          : getDefaultFormatoPieza(group.familia, tipo)
-        : undefined;
-    const nextDisp =
-      tipo === 'coronacion' ? getDefaultDisposicionCoronacion(group.familia) : undefined;
-    const nextPerfil = tipo === 'coronacion' ? activePerfil || 'recto' : undefined;
+    const savedPrefs = prefsByFamiliaRef.current[group.familia];
+    const resolved = buildIsolatedAcabadoSelection(targetModel, savedPrefs);
 
-    prevSelectedIdRef.current = targetModel.id;
-    lastSelectedByFamiliaRef.current[group.familia] = targetModel.id;
-    onFormatoChange?.(nextFormat);
-    if (nextDisp) onDisposicionChange?.(nextDisp);
-    if (nextPerfil) onPerfilChange?.(nextPerfil);
-    onSelect({
-      ...targetModel,
-      formatoPiezaCm: nextFormat,
+    setCustomOpen(Boolean(resolved.formatoPiezaCm?.esPersonalizado));
+    if (resolved.formatoPiezaCm) {
+      setCustomLargo(String(resolved.formatoPiezaCm.largo));
+      setCustomAncho(String(resolved.formatoPiezaCm.ancho));
+    }
+
+    prevSelectedIdRef.current = resolved.id;
+    lastSelectedByFamiliaRef.current[group.familia] = resolved.id;
+    prefsByFamiliaRef.current[group.familia] = {
+      formatoPiezaCm: resolved.formatoPiezaCm,
       ...(tipo === 'coronacion'
-        ? { disposicionCoronacion: nextDisp, perfilCoronacion: nextPerfil }
+        ? {
+            disposicionCoronacion: resolved.disposicionCoronacion,
+            perfilCoronacion: resolved.perfilCoronacion,
+          }
         : {}),
-    });
+    };
+
+    onSelect(resolved);
   };
 
   const handleSelectModel = (item: AcabadoSelectableItem) => {
     prevSelectedIdRef.current = item.id;
     lastSelectedByFamiliaRef.current[item.familia] = item.id;
 
-    const itemPresets = getFormatosPresetsParaFamilia(item.familia, tipo);
-    const effectiveFormat =
-      itemPresets.length > 0
-        ? selectedFormato && selectedFormato.largo > 0 && selectedFormato.ancho > 0
-          ? selectedFormato
-          : getDefaultFormatoPieza(item.familia, tipo)
-        : undefined;
-    const effectiveDisp =
-      tipo === 'coronacion'
-        ? activeDisposicion || getDefaultDisposicionCoronacion(item.familia)
-        : undefined;
-    const effectivePerfil = tipo === 'coronacion' ? activePerfil || 'recto' : undefined;
+    const sameFamilySelected = selectedItem?.familia === item.familia;
+    const basePrefs: FamilyPreferencesSnapshot | undefined = sameFamilySelected
+      ? {
+          formatoPiezaCm: activeFormato,
+          ...(tipo === 'coronacion'
+            ? {
+                disposicionCoronacion: activeDisposicion,
+                perfilCoronacion: activePerfil,
+              }
+            : {}),
+        }
+      : prefsByFamiliaRef.current[item.familia];
 
-    onFormatoChange?.(effectiveFormat);
-    if (effectiveDisp) onDisposicionChange?.(effectiveDisp);
-    if (effectivePerfil) onPerfilChange?.(effectivePerfil);
-    onSelect({
-      ...item,
-      formatoPiezaCm: effectiveFormat,
+    const resolved = buildIsolatedAcabadoSelection(item, basePrefs);
+    prefsByFamiliaRef.current[item.familia] = {
+      formatoPiezaCm: resolved.formatoPiezaCm,
       ...(tipo === 'coronacion'
-        ? { disposicionCoronacion: effectiveDisp, perfilCoronacion: effectivePerfil }
+        ? {
+            disposicionCoronacion: resolved.disposicionCoronacion,
+            perfilCoronacion: resolved.perfilCoronacion,
+          }
         : {}),
-    });
+    };
+
+    onSelect(resolved);
   };
 
   const handleCustomDimensionChange = (nextLargoStr: string, nextAnchoStr: string) => {

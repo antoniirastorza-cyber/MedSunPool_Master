@@ -259,6 +259,24 @@ const PoolScene: React.FC<PoolSceneProps> = ({
   const copingTexture = useSafeCopingTexture(copingDesc);
   const waterBumpTexture = useMemo(() => createWaterBumpTexture(), []);
 
+  const floorMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const wallsMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const copingMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+
+  useEffect(() => {
+    [floorMatRef.current, wallsMatRef.current].forEach(mat => {
+      if (!mat) return;
+      mat.map = coatingTexture || null;
+      mat.needsUpdate = true;
+    });
+  }, [coatingTexture, coatingDesc.textureKey]);
+
+  useEffect(() => {
+    if (!copingMatRef.current) return;
+    copingMatRef.current.map = copingTexture || null;
+    copingMatRef.current.needsUpdate = true;
+  }, [copingTexture, copingDesc.textureKey]);
+
   useEffect(() => {
     return () => {
       waterBumpTexture?.dispose();
@@ -331,6 +349,7 @@ const PoolScene: React.FC<PoolSceneProps> = ({
         {/* Suelo con pendiente real profMin -> profMax */}
         <mesh geometry={geometries.floorGeo} receiveShadow>
           <meshStandardMaterial
+            ref={floorMatRef}
             color={coatingTexture ? '#ffffff' : coatingDesc.baseColor}
             map={coatingTexture || undefined}
             roughness={coatingDesc.roughness}
@@ -342,6 +361,7 @@ const PoolScene: React.FC<PoolSceneProps> = ({
         {/* Paredes interiores adaptadas a la pendiente */}
         <mesh geometry={geometries.innerWallsGeo} receiveShadow>
           <meshStandardMaterial
+            ref={wallsMatRef}
             color={coatingTexture ? '#ffffff' : coatingDesc.baseColor}
             map={coatingTexture || undefined}
             roughness={coatingDesc.roughness}
@@ -365,6 +385,7 @@ const PoolScene: React.FC<PoolSceneProps> = ({
         {/* Coronación hueca perimetral */}
         <mesh geometry={geometries.copingGeo} castShadow receiveShadow>
           <meshStandardMaterial
+            ref={copingMatRef}
             color={copingTexture ? '#ffffff' : copingDesc.baseColor}
             map={copingTexture || undefined}
             roughness={copingDesc.roughness}
