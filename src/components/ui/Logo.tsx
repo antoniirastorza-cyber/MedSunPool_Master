@@ -7,7 +7,10 @@ interface LogoProps {
 
 const Logo: React.FC<LogoProps> = ({ className = '', variant = 'full' }) => {
   const [imgError, setImgError] = useState(false);
-  const logoPath = '/logo.png'; // Path to your uploaded file
+  const baseUrl = (
+    (import.meta as unknown as { env?: { BASE_URL?: string } })?.env?.BASE_URL || './'
+  ).replace(/\/?$/, '/');
+  const logoPath = `${baseUrl}logo.png`; // Path to your uploaded file
 
   // If the image loads successfully, show it.
   if (!imgError) {

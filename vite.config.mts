@@ -7,6 +7,8 @@ export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, '.', '');
   const isBuild = command === 'build';
   const useGeminiProxy = isBuild || env.VITE_USE_GEMINI_PROXY === 'true';
+  const rawBasePath = process.env.VITE_BASE_PATH || env.VITE_BASE_PATH || '/';
+  const basePath = rawBasePath.endsWith('/') ? rawBasePath : `${rawBasePath}/`;
 
   // En build de producción jamás se incrusta GEMINI_API_KEY en el bundle cliente (dist/).
   const defineMap: Record<string, string> = {
@@ -17,6 +19,7 @@ export default defineConfig(({ command, mode }) => {
   };
 
   return {
+    base: basePath,
     server: {
       port: 3000,
       host: '0.0.0.0',
@@ -42,24 +45,24 @@ export default defineConfig(({ command, mode }) => {
           name: 'MedSunPool - Gestión de Presupuestos',
           short_name: 'MedSunPool',
           description: 'Sistema completo de gestión de presupuestos para instalación de piscinas',
-          start_url: '/',
-          scope: '/',
+          start_url: basePath,
+          scope: basePath,
           display: 'standalone',
           orientation: 'portrait-primary',
           background_color: '#1B3A5F',
           theme_color: '#1B3A5F',
           lang: 'es-ES',
           icons: [
-            { src: '/icon-72x72.png', sizes: '72x72', type: 'image/png' },
-            { src: '/icon-96x96.png', sizes: '96x96', type: 'image/png' },
-            { src: '/icon-128x128.png', sizes: '128x128', type: 'image/png' },
-            { src: '/icon-144x144.png', sizes: '144x144', type: 'image/png' },
-            { src: '/icon-152x152.png', sizes: '152x152', type: 'image/png' },
-            { src: '/icon-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-            { src: '/icon-maskable-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
-            { src: '/icon-384x384.png', sizes: '384x384', type: 'image/png' },
-            { src: '/icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-            { src: '/icon-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+            { src: `${basePath}icon-72x72.png`, sizes: '72x72', type: 'image/png' },
+            { src: `${basePath}icon-96x96.png`, sizes: '96x96', type: 'image/png' },
+            { src: `${basePath}icon-128x128.png`, sizes: '128x128', type: 'image/png' },
+            { src: `${basePath}icon-144x144.png`, sizes: '144x144', type: 'image/png' },
+            { src: `${basePath}icon-152x152.png`, sizes: '152x152', type: 'image/png' },
+            { src: `${basePath}icon-192x192.png`, sizes: '192x192', type: 'image/png', purpose: 'any' },
+            { src: `${basePath}icon-maskable-192x192.png`, sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+            { src: `${basePath}icon-384x384.png`, sizes: '384x384', type: 'image/png' },
+            { src: `${basePath}icon-512x512.png`, sizes: '512x512', type: 'image/png', purpose: 'any' },
+            { src: `${basePath}icon-maskable-512x512.png`, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
           ],
         },
         workbox: {

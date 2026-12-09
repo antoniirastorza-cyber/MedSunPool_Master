@@ -17,7 +17,10 @@ const fmt = (n: number) => n.toLocaleString('es-ES', { style: 'currency', curren
 // Helper to load image as Data URL for PDF embedding
 const getLogoDataUrl = async (): Promise<string | null> => {
   try {
-    const response = await fetch('/logo.png');
+    const baseUrl = (
+      (import.meta as unknown as { env?: { BASE_URL?: string } })?.env?.BASE_URL || './'
+    ).replace(/\/?$/, '/');
+    const response = await fetch(`${baseUrl}logo.png`);
     if (!response.ok) throw new Error('Logo not found');
     const blob = await response.blob();
     return new Promise(resolve => {
