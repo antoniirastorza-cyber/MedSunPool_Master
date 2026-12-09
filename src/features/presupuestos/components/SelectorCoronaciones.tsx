@@ -25,10 +25,11 @@ const SelectorCoronaciones: React.FC = () => {
         const data = await getCoronaciones(true); // onlyVisible
         const normalized = normalizeAcabadosCatalog(data, 'coronacion');
         setItems(normalized);
-        if (!currentPresupuesto.coronacion && normalized.length > 0) {
+        if (normalized.length > 0) {
+          const existing = currentPresupuesto.coronacion;
           const groups = groupAcabadosByFamily(normalized, 'coronacion');
           const defaultItem = groups[0]?.items[0];
-          if (defaultItem) {
+          if (!existing && defaultItem) {
             const isolated = buildIsolatedAcabadoSelection(defaultItem);
             updateCoronacion(
               toPresupuestoMaterial(
@@ -38,6 +39,29 @@ const SelectorCoronaciones: React.FC = () => {
                 isolated.perfilCoronacion
               )
             );
+          } else if (existing) {
+            const matched = normalized.find(i => i.id === existing.id);
+            if (
+              matched &&
+              (!existing.texturaTipo ||
+                !existing.disposicionCoronacion ||
+                !existing.formatoPiezaCm ||
+                existing.familia === 'composite' && existing.texturaTipo !== 'composite')
+            ) {
+              const isolated = buildIsolatedAcabadoSelection(matched, {
+                formatoPiezaCm: existing.formatoPiezaCm,
+                disposicionCoronacion: existing.disposicionCoronacion,
+                perfilCoronacion: existing.perfilCoronacion,
+              });
+              updateCoronacion(
+                toPresupuestoMaterial(
+                  isolated,
+                  isolated.formatoPiezaCm,
+                  isolated.disposicionCoronacion,
+                  isolated.perfilCoronacion
+                )
+              );
+            }
           }
         }
       } catch (error) {

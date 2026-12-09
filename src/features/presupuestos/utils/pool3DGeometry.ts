@@ -708,6 +708,60 @@ export function buildSlopedFloorGeometry(
   return flatGeo;
 }
 
+export interface StairOpeningSpec {
+  center: { x: number; y: number };
+  outward: { x: number; y: number };
+  tangent: { x: number; y: number };
+  width: number;
+}
+
+function getKeptWallIntervals(
+  p0: THREE.Vector2,
+  p1: THREE.Vector2,
+  opening?: StairOpeningSpec | null
+): Array<[number, number]> {
+  if (!opening || opening.width <= 0.1) return [[0, 1]];
+  const dx = p1.x - p0.x;
+  const dy = p1.y - p0.y;
+  const segLen = Math.hypot(dx, dy);
+  if (segLen < 1e-6) return [];
+
+  // Para contorno CCW, normal exterior de borde (p0->p1) es (dy, -dx) / segLen
+  const nx = dy / segLen;
+  const ny = -dx / segLen;
+  const dotN = nx * opening.outward.x + ny * opening.outward.y;
+  if (dotN <= 0.35) return [[0, 1]];
+
+  const midX = (p0.x + p1.x) * 0.5 - opening.center.x;
+  const midY = (p0.y + p1.y) * 0.5 - opening.center.y;
+  if (midX * opening.outward.x + midY * opening.outward.y < -0.55) {
+    return [[0, 1]];
+  }
+
+  const u0 = (p0.x - opening.center.x) * opening.tangent.x + (p0.y - opening.center.y) * opening.tangent.y;
+  const u1 = (p1.x - opening.center.x) * opening.tangent.x + (p1.y - opening.center.y) * opening.tangent.y;
+  const halfW = opening.width / 2;
+
+  const du = u1 - u0;
+  if (Math.abs(du) < 1e-6) {
+    return Math.abs(u0) < halfW ? [] : [[0, 1]];
+  }
+
+  const tA = (-halfW - u0) / du;
+  const tB = (halfW - u0) / du;
+  const tCutMin = Math.max(0, Math.min(tA, tB));
+  const tCutMax = Math.min(1, Math.max(tA, tB));
+
+  if (tCutMax <= 0 || tCutMin >= 1 || tCutMax - tCutMin < 1e-4) {
+    return [[0, 1]];
+  }
+
+  const out: Array<[number, number]> = [];
+  if (tCutMin > 1e-4) out.push([0, tCutMin]);
+  if (tCutMax < 1 - 1e-4) out.push([tCutMax, 1]);
+  return out;
+}
+
 /**
  * Construye paredes perimetrales (interiores o exteriores) siguiendo la profundidad variable en X.
  */
@@ -716,7 +770,8 @@ function buildPerimeterWallsGeometry(
   bounds: PoolBounds2D,
   topY: number,
   depthFn: (x2d: number) => number,
-  inwardNormals: boolean
+  inwardNormals: boolean,
+  stairOpening?: StairOpeningSpec | null
 ): THREE.BufferGeometry {
   const n = contourCCW.length;
   const positions: number[] = [];
@@ -725,38 +780,44 @@ function buildPerimeterWallsGeometry(
 
   let uAccum = 0;
   for (let i = 0; i < n; i++) {
-    const p0 = contourCCW[i];
-    const p1 = contourCCW[(i + 1) % n];
-    const segLen = p0.distanceTo(p1);
-    const d0 = -depthFn(p0.x);
-    const d1 = -depthFn(p1.x);
+    const segStart = contourCCW[i];
+    const segEnd = contourCCW[(i + 1) % n];
+    const totalLen = segStart.distanceTo(segEnd);
+    const intervals = getKeptWallIntervals(segStart, segEnd, stairOpening);
 
-    const baseIndex = positions.length / 3;
-    // v0: top-start, v1: bottom-start, v2: bottom-end, v3: top-end
-    positions.push(
-      p0.x, topY, -p0.y,
-      p0.x, d0, -p0.y,
-      p1.x, d1, -p1.y,
-      p1.x, topY, -p1.y
-    );
+    for (const [t0, t1] of intervals) {
+      const p0 = new THREE.Vector2().lerpVectors(segStart, segEnd, t0);
+      const p1 = new THREE.Vector2().lerpVectors(segStart, segEnd, t1);
+      const d0 = -depthFn(p0.x);
+      const d1 = -depthFn(p1.x);
 
-    const uNext = uAccum + segLen;
-    uvs.push(
-      uAccum, topY,
-      uAccum, d0,
-      uNext, d1,
-      uNext, topY
-    );
+      const baseIndex = positions.length / 3;
+      positions.push(
+        p0.x, topY, -p0.y,
+        p0.x, d0, -p0.y,
+        p1.x, d1, -p1.y,
+        p1.x, topY, -p1.y
+      );
 
-    if (inwardNormals) {
-      indices.push(baseIndex, baseIndex + 1, baseIndex + 2);
-      indices.push(baseIndex, baseIndex + 2, baseIndex + 3);
-    } else {
-      indices.push(baseIndex, baseIndex + 2, baseIndex + 1);
-      indices.push(baseIndex, baseIndex + 3, baseIndex + 2);
+      const u0 = uAccum + totalLen * t0;
+      const u1 = uAccum + totalLen * t1;
+      uvs.push(
+        u0, topY,
+        u0, d0,
+        u1, d1,
+        u1, topY
+      );
+
+      if (inwardNormals) {
+        indices.push(baseIndex, baseIndex + 1, baseIndex + 2);
+        indices.push(baseIndex, baseIndex + 2, baseIndex + 3);
+      } else {
+        indices.push(baseIndex, baseIndex + 2, baseIndex + 1);
+        indices.push(baseIndex, baseIndex + 3, baseIndex + 2);
+      }
     }
 
-    uAccum = uNext;
+    uAccum += totalLen;
   }
 
   const geo = new THREE.BufferGeometry();
@@ -772,7 +833,8 @@ function buildPerimeterWallsGeometry(
 export function buildHollowCopingGeometry(
   contourData: CenteredPoolContour,
   copingWidth = 0.36,
-  perfil: PerfilCoronacion = 'recto'
+  perfil: PerfilCoronacion = 'recto',
+  stairOpening?: StairOpeningSpec | null
 ): THREE.BufferGeometry {
   const safeWidth = Math.min(0.7, Math.max(0.2, Number(copingWidth) || 0.36));
   const innerContour = contourData.contour;
@@ -810,183 +872,183 @@ export function buildHollowCopingGeometry(
   let uAccum = 0;
 
   for (let i = 0; i < n; i++) {
-    const I0 = innerContour[i];
-    const I1 = innerContour[(i + 1) % n];
-    const O0 = outerContour[i];
-    const O1 = outerContour[(i + 1) % n];
+    const I_seg0 = innerContour[i];
+    const I_seg1 = innerContour[(i + 1) % n];
+    const O_seg0 = outerContour[i];
+    const O_seg1 = outerContour[(i + 1) % n];
+    const fullSegLen = I_seg0.distanceTo(I_seg1);
+    if (fullSegLen < 1e-5) continue;
 
-    const dx = I1.x - I0.x;
-    const dy = I1.y - I0.y;
-    const segLen = Math.hypot(dx, dy);
-    if (segLen < 1e-5) continue;
+    const intervals = getKeptWallIntervals(I_seg0, I_seg1, stairOpening);
+    for (const [t0, t1] of intervals) {
+      const I0 = new THREE.Vector2().lerpVectors(I_seg0, I_seg1, t0);
+      const I1 = new THREE.Vector2().lerpVectors(I_seg0, I_seg1, t1);
+      const O0 = new THREE.Vector2().lerpVectors(O_seg0, O_seg1, t0);
+      const O1 = new THREE.Vector2().lerpVectors(O_seg0, O_seg1, t1);
 
-    const dirX = dx / segLen;
-    const dirY = dy / segLen;
+      const dx = I1.x - I0.x;
+      const dy = I1.y - I0.y;
+      const segLen = Math.hypot(dx, dy);
+      if (segLen < 1e-5) continue;
 
-    const uI0 = uAccum;
-    const uI1 = uAccum + segLen;
+      const dirX = dx / segLen;
+      const dirY = dy / segLen;
 
-    // Proyección ortogonal de O0 y O1 sobre la dirección del tramo:
-    // mantiene todas las juntas transversales (u = const) estrictamente perpendiculares al borde
-    // sin líneas diagonales en las esquinas.
-    const rawUO0 = uAccum + (O0.x - I0.x) * dirX + (O0.y - I0.y) * dirY;
-    const rawUO1 = uAccum + (O1.x - I0.x) * dirX + (O1.y - I0.y) * dirY;
-    const validMono = rawUO1 > rawUO0 + 0.02;
-    const uO0 = validMono ? rawUO0 : uI0;
-    const uO1 = validMono ? rawUO1 : uI1;
+      const uI0 = uAccum + fullSegLen * t0;
+      const uI1 = uAccum + fullSegLen * t1;
 
-    const uTopAtV = (t: number): [number, number] => [
-      uI0 + (uO0 - uI0) * t,
-      uI1 + (uO1 - uI1) * t,
-    ];
+      const rawUO0 = uI0 + (O0.x - I0.x) * dirX + (O0.y - I0.y) * dirY;
+      const rawUO1 = uI0 + (O1.x - I0.x) * dirX + (O1.y - I0.y) * dirY;
+      const validMono = rawUO1 > rawUO0 + 0.02;
+      const uO0 = validMono ? rawUO0 : uI0;
+      const uO1 = validMono ? rawUO1 : uI1;
 
-    if (perfil === 'biselado') {
-      const bevelT = Math.min(0.12, 0.015 / safeWidth);
-      const bevelY = topY - 0.015;
-      const [b0x, b0y] = lerpPt(I0, O0, bevelT);
-      const [b1x, b1y] = lerpPt(I1, O1, bevelT);
-      const [uB0, uB1] = uTopAtV(bevelT);
+      const uTopAtV = (t: number): [number, number] => [
+        uI0 + (uO0 - uI0) * t,
+        uI1 + (uO1 - uI1) * t,
+      ];
 
-      // Canto interior vertical inferior -> chaflán limpio 45° (todo en y >= bottomY)
-      pushQuad(
-        [I0.x, bevelY, -I0.y],
-        [I1.x, bevelY, -I1.y],
-        [I1.x, bottomY, -I1.y],
-        [I0.x, bottomY, -I0.y],
-        [uI0, 0],
-        [uI1, 0],
-        [uI1, 0.04],
-        [uI0, 0.04]
-      );
-      pushQuad(
-        [I0.x, bevelY, -I0.y],
-        [b0x, topY, -b0y],
-        [b1x, topY, -b1y],
-        [I1.x, bevelY, -I1.y],
-        [uI0, 0],
-        [uB0, bevelT],
-        [uB1, bevelT],
-        [uI1, 0]
-      );
-      pushQuad(
-        [b0x, topY, -b0y],
-        [O0.x, topY, -O0.y],
-        [O1.x, topY, -O1.y],
-        [b1x, topY, -b1y],
-        [uB0, bevelT],
-        [uO0, 1],
-        [uO1, 1],
-        [uB1, bevelT]
-      );
-    } else if (perfil === 'media_cana') {
-      // Cuarto de caña suave de radio ~2.5 cm estrictamente dentro de [bottomY, topY]
-      const radius = Math.min(0.025, topY * 0.48, safeWidth * 0.14);
-      const bullT = radius / safeWidth;
-      const arcBaseY = topY - radius;
-
-      // Canto interior vertical inferior hasta arranque de la curva
-      pushQuad(
-        [I0.x, arcBaseY, -I0.y],
-        [I1.x, arcBaseY, -I1.y],
-        [I1.x, bottomY, -I1.y],
-        [I0.x, bottomY, -I0.y],
-        [uI0, 0],
-        [uI1, 0],
-        [uI1, 0.03],
-        [uI0, 0.03]
-      );
-
-      // Arco redondeado de 4 facetas entre theta=0 (borde interior vertical) y theta=PI/2 (cara superior)
-      const segments = 4;
-      for (let k = 0; k < segments; k++) {
-        const theta0 = (k / segments) * (Math.PI / 2);
-        const theta1 = ((k + 1) / segments) * (Math.PI / 2);
-        const t0 = (radius * (1 - Math.cos(theta0))) / safeWidth;
-        const t1 = (radius * (1 - Math.cos(theta1))) / safeWidth;
-        const y0 = arcBaseY + radius * Math.sin(theta0);
-        const y1 = arcBaseY + radius * Math.sin(theta1);
-
-        const [p0x, p0y] = lerpPt(I0, O0, t0);
-        const [p1x, p1y] = lerpPt(I1, O1, t0);
-        const [q0x, q0y] = lerpPt(I0, O0, t1);
-        const [q1x, q1y] = lerpPt(I1, O1, t1);
-        const [uP0, uP1] = uTopAtV(t0);
-        const [uQ0, uQ1] = uTopAtV(t1);
+      if (perfil === 'biselado') {
+        const bevelT = Math.min(0.12, 0.015 / safeWidth);
+        const bevelY = topY - 0.015;
+        const [b0x, b0y] = lerpPt(I0, O0, bevelT);
+        const [b1x, b1y] = lerpPt(I1, O1, bevelT);
+        const [uB0, uB1] = uTopAtV(bevelT);
 
         pushQuad(
-          [p0x, y0, -p0y],
-          [q0x, y1, -q0y],
-          [q1x, y1, -q1y],
-          [p1x, y0, -p1y],
-          [uP0, t0],
-          [uQ0, t1],
-          [uQ1, t1],
-          [uP1, t0]
+          [I0.x, bevelY, -I0.y],
+          [I1.x, bevelY, -I1.y],
+          [I1.x, bottomY, -I1.y],
+          [I0.x, bottomY, -I0.y],
+          [uI0, 0],
+          [uI1, 0],
+          [uI1, 0.04],
+          [uI0, 0.04]
+        );
+        pushQuad(
+          [I0.x, bevelY, -I0.y],
+          [b0x, topY, -b0y],
+          [b1x, topY, -b1y],
+          [I1.x, bevelY, -I1.y],
+          [uI0, 0],
+          [uB0, bevelT],
+          [uB1, bevelT],
+          [uI1, 0]
+        );
+        pushQuad(
+          [b0x, topY, -b0y],
+          [O0.x, topY, -O0.y],
+          [O1.x, topY, -O1.y],
+          [b1x, topY, -b1y],
+          [uB0, bevelT],
+          [uO0, 1],
+          [uO1, 1],
+          [uB1, bevelT]
+        );
+      } else if (perfil === 'media_cana') {
+        const radius = Math.min(0.025, topY * 0.48, safeWidth * 0.14);
+        const bullT = radius / safeWidth;
+        const arcBaseY = topY - radius;
+
+        pushQuad(
+          [I0.x, arcBaseY, -I0.y],
+          [I1.x, arcBaseY, -I1.y],
+          [I1.x, bottomY, -I1.y],
+          [I0.x, bottomY, -I0.y],
+          [uI0, 0],
+          [uI1, 0],
+          [uI1, 0.03],
+          [uI0, 0.03]
+        );
+
+        const segments = 4;
+        for (let k = 0; k < segments; k++) {
+          const theta0 = (k / segments) * (Math.PI / 2);
+          const theta1 = ((k + 1) / segments) * (Math.PI / 2);
+          const tA = (radius * (1 - Math.cos(theta0))) / safeWidth;
+          const tB = (radius * (1 - Math.cos(theta1))) / safeWidth;
+          const y0 = arcBaseY + radius * Math.sin(theta0);
+          const y1 = arcBaseY + radius * Math.sin(theta1);
+
+          const [p0x, p0y] = lerpPt(I0, O0, tA);
+          const [p1x, p1y] = lerpPt(I1, O1, tA);
+          const [q0x, q0y] = lerpPt(I0, O0, tB);
+          const [q1x, q1y] = lerpPt(I1, O1, tB);
+          const [uP0, uP1] = uTopAtV(tA);
+          const [uQ0, uQ1] = uTopAtV(tB);
+
+          pushQuad(
+            [p0x, y0, -p0y],
+            [q0x, y1, -q0y],
+            [q1x, y1, -q1y],
+            [p1x, y0, -p1y],
+            [uP0, tA],
+            [uQ0, tB],
+            [uQ1, tB],
+            [uP1, tA]
+          );
+        }
+
+        const [b0x, b0y] = lerpPt(I0, O0, bullT);
+        const [b1x, b1y] = lerpPt(I1, O1, bullT);
+        const [uB0, uB1] = uTopAtV(bullT);
+        pushQuad(
+          [b0x, topY, -b0y],
+          [O0.x, topY, -O0.y],
+          [O1.x, topY, -O1.y],
+          [b1x, topY, -b1y],
+          [uB0, bullT],
+          [uO0, 1],
+          [uO1, 1],
+          [uB1, bullT]
+        );
+      } else {
+        pushQuad(
+          [I0.x, topY, -I0.y],
+          [O0.x, topY, -O0.y],
+          [O1.x, topY, -O1.y],
+          [I1.x, topY, -I1.y],
+          [uI0, 0],
+          [uO0, 1],
+          [uO1, 1],
+          [uI1, 0]
+        );
+        pushQuad(
+          [I0.x, topY, -I0.y],
+          [I1.x, topY, -I1.y],
+          [I1.x, bottomY, -I1.y],
+          [I0.x, bottomY, -I0.y],
+          [uI0, 0],
+          [uI1, 0],
+          [uI1, 0.06],
+          [uI0, 0.06]
         );
       }
 
-      const [b0x, b0y] = lerpPt(I0, O0, bullT);
-      const [b1x, b1y] = lerpPt(I1, O1, bullT);
-      const [uB0, uB1] = uTopAtV(bullT);
       pushQuad(
-        [b0x, topY, -b0y],
         [O0.x, topY, -O0.y],
+        [O0.x, bottomY, -O0.y],
+        [O1.x, bottomY, -O1.y],
         [O1.x, topY, -O1.y],
-        [b1x, topY, -b1y],
-        [uB0, bullT],
         [uO0, 1],
-        [uO1, 1],
-        [uB1, bullT]
+        [uO0, 0.94],
+        [uO1, 0.94],
+        [uO1, 1]
       );
-    } else {
-      // Borde recto minimalista: cara superior limpia + canto interior 90°
+
       pushQuad(
-        [I0.x, topY, -I0.y],
-        [O0.x, topY, -O0.y],
-        [O1.x, topY, -O1.y],
-        [I1.x, topY, -I1.y],
-        [uI0, 0],
-        [uO0, 1],
-        [uO1, 1],
-        [uI1, 0]
-      );
-      pushQuad(
-        [I0.x, topY, -I0.y],
-        [I1.x, topY, -I1.y],
-        [I1.x, bottomY, -I1.y],
         [I0.x, bottomY, -I0.y],
+        [I1.x, bottomY, -I1.y],
+        [O1.x, bottomY, -O1.y],
+        [O0.x, bottomY, -O0.y],
         [uI0, 0],
         [uI1, 0],
-        [uI1, 0.06],
-        [uI0, 0.06]
+        [uO1, 1],
+        [uO0, 1]
       );
     }
 
-    // Canto exterior vertical
-    pushQuad(
-      [O0.x, topY, -O0.y],
-      [O0.x, bottomY, -O0.y],
-      [O1.x, bottomY, -O1.y],
-      [O1.x, topY, -O1.y],
-      [uO0, 1],
-      [uO0, 0.94],
-      [uO1, 0.94],
-      [uO1, 1]
-    );
-
-    // Cara inferior (cierra la pieza)
-    pushQuad(
-      [I0.x, bottomY, -I0.y],
-      [I1.x, bottomY, -I1.y],
-      [O1.x, bottomY, -O1.y],
-      [O0.x, bottomY, -O0.y],
-      [uI0, 0],
-      [uI1, 0],
-      [uO1, 1],
-      [uO0, 1]
-    );
-
-    uAccum += segLen;
+    uAccum += fullSegLen;
   }
 
   const geo = new THREE.BufferGeometry();
@@ -1041,7 +1103,8 @@ export function buildPool3DGeometries(
   shapeInput?: string,
   dimsInput?: Partial<PoolDimensions> | null,
   copingWidth = 0.36,
-  perfilCoronacion: PerfilCoronacion = 'recto'
+  perfilCoronacion: PerfilCoronacion = 'recto',
+  stairOpening?: StairOpeningSpec | null
 ): Pool3DGeometries {
   const dims = sanitizePoolDims3D(dimsInput);
   const contourData = createCenteredPoolContour(shapeInput, dims);
@@ -1054,7 +1117,8 @@ export function buildPool3DGeometries(
     bounds,
     0,
     x2d => getFloorDepthAtX(x2d, bounds.minX, bounds.maxX, dims.profMin, dims.profMax),
-    true
+    true,
+    stairOpening
   );
 
   // Carcasa exterior de hormigón gunitado (visible desde Perfil y vistas inferiores)
@@ -1064,10 +1128,16 @@ export function buildPool3DGeometries(
     bounds,
     0,
     x2d => getFloorDepthAtX(x2d, bounds.minX, bounds.maxX, dims.profMin, dims.profMax) + 0.16,
-    false
+    false,
+    stairOpening
   );
 
-  const copingGeo = buildHollowCopingGeometry(contourData, copingWidth, perfilCoronacion);
+  const copingGeo = buildHollowCopingGeometry(
+    contourData,
+    copingWidth,
+    perfilCoronacion,
+    stairOpening
+  );
   const waterSurfaceGeo = buildWaterSurfaceGeometry(contourData, -0.1);
 
   const insetContour = offsetContour2D(contour, -0.015);

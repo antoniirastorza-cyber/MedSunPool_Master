@@ -144,7 +144,10 @@ export const escalerasCalculator = {
 
     // Validar Contexto Piscina
     const poolDepth = params.poolDimensions?.depth || params.profundidadPiscina || 1.4;
+    const poolLength = params.poolDimensions?.length || 8;
     const poolWidth = params.poolDimensions?.width || 4;
+    const isLongSide = params.poolSide === 'north' || params.poolSide === 'south';
+    const maxWallSpan = isLongSide ? poolLength : poolWidth;
 
     result.metrics.pool_depth_at_pos = poolDepth;
 
@@ -176,12 +179,12 @@ export const escalerasCalculator = {
     if (params.profundidadHuella < 0.25 || params.profundidadHuella > 0.35)
       result.errors.push('Profundidad huella debe estar entre 25-35cm');
 
-    // Validación Ancho Escalera vs Ancho Piscina
+    // Validación Ancho Escalera vs Largo/Ancho del lado elegido
     const stairWidth = params.largoEscalones || 2.0;
 
-    if (type !== 'interior_circular' && stairWidth > poolWidth) {
+    if (type !== 'interior_circular' && stairWidth > maxWallSpan) {
       result.errors.push(
-        `El ancho de la escalera (${stairWidth}m) no puede superar el ancho de la piscina (${poolWidth}m).`
+        `El ancho de la escalera (${stairWidth}m) no puede superar el lado de la piscina (${maxWallSpan}m).`
       );
     }
 
@@ -215,12 +218,13 @@ export const escalerasCalculator = {
     } else if (type === 'interior_circular') {
       precioBaseEscalera = pricingConfig.precios_base.interior_circular_base;
 
-      const radio = (params.diametro || 2) / 2;
+      const diametro = params.diametro || 2;
+      const radio = diametro / 2;
 
-      // Validar diámetro
-      if ((params.diametro || 2) > poolWidth) {
+      // Validar diámetro respecto al lado elegido
+      if (diametro > maxWallSpan) {
         result.errors.push(
-          `El diámetro (${params.diametro}m) excede el ancho de la piscina (${poolWidth}m)`
+          `El diámetro (${diametro}m) excede la medida del lado seleccionado (${maxWallSpan}m)`
         );
       }
 
@@ -238,8 +242,11 @@ export const escalerasCalculator = {
 
       // Vertical: Sum of Arc Lengths * StepHeight
       let totalM2Vertical = 0;
+      const isColiseo = params.circularStyle === 'coliseo';
       for (let i = 0; i < params.numeroEscalones; i++) {
-        const r_i = radio - i * params.profundidadHuella;
+        const r_i = isColiseo
+          ? Math.max(0.2, radio - (i + 1) * Math.min(params.profundidadHuella, (radio - 0.2) / params.numeroEscalones))
+          : radio - i * params.profundidadHuella;
         if (r_i > 0) {
           totalM2Vertical += Math.PI * r_i * result.metrics.step_height_final;
         }
@@ -247,23 +254,29 @@ export const escalerasCalculator = {
       result.metrics.m2_detalles.m2_contrahuella = totalM2Vertical;
 
       // Subtractions
-      // Wall: Projection = Diameter * Depth
-      result.metrics.m2_detalles.m2_pared_pool_restar = (params.diametro || 2) * poolDepth;
-      // Floor: Footprint = Largest Semicircle Area
+      result.metrics.m2_detalles.m2_pared_pool_restar = diametro * poolDepth;
       result.metrics.m2_detalles.m2_fondo_pool_restar = (Math.PI * Math.pow(radio, 2)) / 2;
 
       // ML Borde
       result.metrics.ml_borde = perimetroArco;
     } else if (type === 'exterior') {
       const alturaLateral = poolDepth;
+      const isCircularExt = params.exteriorShape === 'circular';
 
       // Dimensiones Cajón
-      const boxW = params.exteriorBoxWidth || (params.largoEscalones || 2) + 0.4;
+      const baseSpan = isCircularExt
+        ? params.diametro || params.largoEscalones || 2
+        : params.largoEscalones || 2;
+      const boxW = params.exteriorBoxWidth || baseSpan + 0.4;
       const boxL = params.exteriorBoxLength || 1.5;
 
       // Legacy Pricing Metrics (Used for cost estimation)
-      const wallsArea = (2 * boxL + boxW) * alturaLateral;
-      const floorArea = boxW * boxL;
+      const wallsArea = isCircularExt
+        ? (Math.PI * (boxW / 2) + 2 * Math.max(0, boxL - boxW / 2)) * alturaLateral
+        : (2 * boxL + boxW) * alturaLateral;
+      const floorArea = isCircularExt
+        ? (Math.PI * Math.pow(boxW / 2, 2)) / 2 + boxW * Math.max(0, boxL - boxW / 2)
+        : boxW * boxL;
       result.metrics.superficie_mojada = wallsArea + floorArea;
 
       // Precio Escalera
@@ -274,9 +287,9 @@ export const escalerasCalculator = {
 
       // --- M2 DETALLES ---
       const numSteps = params.numeroEscalones;
-      const stairW = params.largoEscalones || 2;
+      const stairW = baseSpan;
 
-      // 1. Steps Surfaces (Similar to Recta but using stairWidth)
+      // 1. Steps Surfaces
       const supHuella = numSteps * params.profundidadHuella * stairW;
       const supContra = numSteps * result.metrics.step_height_final * stairW;
 
@@ -288,26 +301,22 @@ export const escalerasCalculator = {
       result.metrics.m2_detalles.m2_fondo_pool_restar = 0;
 
       // 3. Exterior Box Net Areas
-      // Floor: Total Box Floor - Step Floor Footprint
       const totalRun = numSteps * params.profundidadHuella;
       const floorFootprint = stairW * totalRun;
-      const netFloor = boxW * boxL - floorFootprint;
+      const netFloor = floorArea - floorFootprint;
       result.metrics.m2_detalles.m2_exterior_cajon_fondo = Math.max(0, netFloor);
 
-      // Walls:
-      // Back Wall: BoxW * Depth - Stair Back (stairW * Depth)
       const backWallTotal = boxW * alturaLateral;
       const stairBack = stairW * alturaLateral;
-      const netBack = backWallTotal - stairBack;
-
-      // Side Walls: 2 * (BoxL * Depth). Assume exposed if not touched.
-      // Simplification: Full side walls exposed.
-      const sideWallsTotal = 2 * (boxL * alturaLateral);
+      const netBack = Math.max(0, backWallTotal - stairBack);
+      const sideWallsTotal = isCircularExt ? wallsArea * 0.7 : 2 * (boxL * alturaLateral);
 
       result.metrics.m2_detalles.m2_exterior_cajon_paredes = Math.max(0, netBack + sideWallsTotal);
 
       // ML Borde
-      result.metrics.ml_borde = 2 * boxL + boxW;
+      result.metrics.ml_borde = isCircularExt
+        ? Math.PI * (boxW / 2) + 2 * Math.max(0, boxL - boxW / 2)
+        : 2 * boxL + boxW;
     }
 
     result.pricing.precioEscalera = precioBaseEscalera;

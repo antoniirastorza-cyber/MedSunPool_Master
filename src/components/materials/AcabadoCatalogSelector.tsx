@@ -159,29 +159,11 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
   const lastSelectedByFamiliaRef = useRef<Record<string, string>>({});
   const prefsByFamiliaRef = useRef<Record<string, FamilyPreferencesSnapshot>>({});
 
-  // Sincroniza activeFamilia y preferencias SOLO dentro de selectedItem.familia,
-  // nunca revirtiendo el clic manual del usuario ni contaminando otra familia.
+  // Sincroniza activeFamilia únicamente cuando cambia selectedId desde fuera,
+  // sin sobrescribir prefsByFamiliaRef durante transiciones entre familias.
   useEffect(() => {
     if (selectedItem?.familia) {
       lastSelectedByFamiliaRef.current[selectedItem.familia] = selectedItem.id;
-      const presets = getFormatosPresetsParaFamilia(selectedItem.familia, tipo);
-      const validPropFormato =
-        presets.length > 0 &&
-        selectedFormato &&
-        selectedFormato.largo > 0 &&
-        selectedFormato.ancho > 0
-          ? { ...selectedFormato }
-          : undefined;
-      prefsByFamiliaRef.current[selectedItem.familia] = {
-        formatoPiezaCm: validPropFormato ?? getDefaultFormatoPieza(selectedItem.familia, tipo),
-        ...(tipo === 'coronacion'
-          ? {
-              disposicionCoronacion:
-                selectedDisposicion ?? getDefaultDisposicionCoronacion(selectedItem.familia),
-              perfilCoronacion: selectedPerfil ?? 'recto',
-            }
-          : {}),
-      };
     }
 
     if (selectedId !== prevSelectedIdRef.current) {
@@ -189,19 +171,11 @@ export const AcabadoCatalogSelector: React.FC<AcabadoCatalogSelectorProps> = ({
       if (selectedItem?.familia) {
         setActiveFamilia(selectedItem.familia);
       }
-    } else if (!activeFamilia && groups[0]?.familia) {
-      setActiveFamilia(groups[0].familia);
+    } else if (groups[0]?.familia) {
+      const fallbackFam = groups[0].familia;
+      setActiveFamilia(prev => prev || fallbackFam);
     }
-  }, [
-    selectedId,
-    selectedItem,
-    selectedFormato,
-    selectedDisposicion,
-    selectedPerfil,
-    tipo,
-    groups,
-    activeFamilia,
-  ]);
+  }, [selectedId, selectedItem, groups]);
 
   const currentGroup = useMemo(
     () => groups.find(g => g.familia === activeFamilia) || groups[0],

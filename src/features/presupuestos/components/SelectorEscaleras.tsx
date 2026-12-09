@@ -98,9 +98,12 @@ const SelectorEscaleras: React.FC = () => {
     if (!currentPresupuesto.piscina?.dimensiones) return undefined;
 
     const { largo, ancho, profundidadMedia } = currentPresupuesto.piscina.dimensiones;
+    const savedParams = currentPresupuesto.escalera?.parametros;
 
     return {
       ...DEFAULT_STAIR_PARAMS,
+      ...(savedParams || {}),
+      poolSide: savedParams?.poolSide || 'west',
       poolDimensions: {
         length: largo,
         width: ancho,

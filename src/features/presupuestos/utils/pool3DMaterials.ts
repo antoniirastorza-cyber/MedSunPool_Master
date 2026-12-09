@@ -415,6 +415,7 @@ export function resolveCoatingMaterialDescriptor(input?: {
   const repeatMetrics = computeTileRepeatMetrics(pattern, formatoPiezaCm);
   const familia = recubrimiento?.familia || pattern;
   const textureKey = [
+    recubrimiento?.id || '',
     familia,
     pattern,
     baseColor,
@@ -467,7 +468,8 @@ export function resolveCopingMaterialDescriptor(input?: {
     texturaTipo,
   } = input || {};
 
-  const source = `${coronacion?.familia || ''} ${coronacion?.nombre || ''} ${coronacion?.tipo || ''} ${materialName || ''}`.toLowerCase();
+  const source = `${coronacion?.id || ''} ${coronacion?.familia || ''} ${coronacion?.nombre || ''} ${coronacion?.tipo || ''} ${materialName || ''}`.toLowerCase();
+  const explicitFamilia = (coronacion?.familia || '').toLowerCase().trim();
   const rawExplicit = (coronacion?.texturaTipo || texturaTipo || '').toLowerCase().trim();
   const explicitPattern = (rawExplicit === 'piedra_natural' ? 'piedra' : rawExplicit) as CopingPattern;
 
@@ -479,9 +481,18 @@ export function resolveCopingMaterialDescriptor(input?: {
   const remoteUrl = copingUrl || coronacion?.imagenUrl || undefined;
 
   let pattern: CopingPattern = 'piedra';
-  if (VALID_COPING_PATTERNS.includes(explicitPattern)) {
+  if (explicitFamilia === 'composite' || coronacion?.id?.startsWith('cor_comp_')) {
+    pattern = 'composite';
+  } else if (VALID_COPING_PATTERNS.includes(explicitPattern)) {
     pattern = explicitPattern;
-  } else if (source.includes('compos')) {
+  } else if (
+    source.includes('compos') ||
+    source.includes('tecnol') ||
+    source.includes('wpc') ||
+    source.includes('tarimatec') ||
+    source.includes('visendum') ||
+    source.includes('teak')
+  ) {
     pattern = 'composite';
   } else if (
     source.includes('mader') ||
@@ -571,6 +582,7 @@ export function resolveCopingMaterialDescriptor(input?: {
   const repeatMetrics = computeTileRepeatMetrics(pattern, formatoPiezaCm, disposicion);
   const familia = coronacion?.familia || pattern;
   const textureKey = [
+    coronacion?.id || '',
     familia,
     pattern,
     disposicion,
@@ -782,11 +794,11 @@ export function createProceduralCopingTexture(
     horizontalGrain: boolean
   ) => {
     if (desc.pattern === 'composite') {
-      // Composite WPC: micro-acanalado tecnológico recto y uniforme sin veta curva
-      ctx.globalAlpha = 0.28;
+      // Composite WPC: micro-acanalado tecnológico recto, nítido y uniforme sin veta curva ni nudos
+      ctx.globalAlpha = 0.36;
       ctx.strokeStyle = desc.groutColor;
-      ctx.lineWidth = 1.15;
-      const flutes = horizontalGrain ? 9 : 7;
+      ctx.lineWidth = 1.45;
+      const flutes = horizontalGrain ? 7 : 6;
       for (let v = 0; v < flutes; v++) {
         ctx.beginPath();
         if (horizontalGrain) {
@@ -877,27 +889,30 @@ export function createProceduralCopingTexture(
   };
 
   if (disposicion === 'lamas_longitudinales') {
-    const slats = desc.pattern === 'composite' ? 5 : desc.pattern === 'madera' ? 3 : 4;
+    const slats = desc.pattern === 'composite' ? 4 : desc.pattern === 'madera' ? 3 : 4;
     const slatH = size / slats;
     ctx.fillStyle = desc.groutColor;
     ctx.fillRect(0, 0, size, size);
 
     for (let i = 0; i < slats; i++) {
       if (desc.pattern === 'composite') {
-        // Composite WPC: uniformidad arquitectónica con variación mínima entre lamas y sin juntas transversales aleatorias
+        // Composite WPC: 4 lamas tecnológicas bien marcadas con canal oscuro de 8px y bisel sutil, sin cortes transversales
+        const gap = 8;
         ctx.fillStyle = i % 2 === 0 ? desc.baseColor : midTone;
-        ctx.fillRect(0, i * slatH + 1.5, size, slatH - 3);
+        ctx.fillRect(0, i * slatH + gap * 0.5, size, slatH - gap);
+        ctx.fillStyle = bevelLight;
+        ctx.fillRect(0, i * slatH + gap * 0.5, size, 2.5);
+        drawMaterialDetail(0, i * slatH + gap * 0.5 + 2, size, slatH - gap - 4, i + 1, true);
       } else {
         const rnd = deterministicNoise(i * 23);
         ctx.fillStyle = rnd > 0.6 ? desc.baseColor : rnd > 0.25 ? midTone : desc.accentColor;
-        ctx.fillRect(0, i * slatH + 2, size, slatH - 5);
+        ctx.fillRect(0, i * slatH + 3, size, slatH - 6);
 
         const jointX = ((i * 193 + 96) % (size - 40)) + 20;
         ctx.fillStyle = desc.groutColor;
-        ctx.fillRect(jointX, i * slatH + 2, 3, slatH - 5);
+        ctx.fillRect(jointX, i * slatH + 3, 6, slatH - 6);
+        drawMaterialDetail(0, i * slatH + 3, size, slatH - 6, i + 1, true);
       }
-
-      drawMaterialDetail(0, i * slatH + 2, size, slatH - 5, i + 1, true);
     }
   } else if (disposicion === 'lamas_transversales') {
     const cols = 8;

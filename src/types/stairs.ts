@@ -2,6 +2,10 @@ export type StairType = 'inox' | 'interior_recta' | 'interior_circular' | 'exter
 
 export type StairPosition = 'center' | 'corner_left' | 'corner_right';
 
+export type CircularStairStyle = 'abanico' | 'coliseo';
+
+export type ExteriorStairShape = 'recta' | 'circular';
+
 export interface PoolDimensions {
   length: number;
   width: number;
@@ -18,6 +22,10 @@ export interface StairParams {
   // Posición y Contexto Piscina
   poolDimensions?: PoolDimensions;
   position?: StairPosition;
+
+  // Estilo de escalera circular y forma exterior
+  circularStyle?: CircularStairStyle;
+  exteriorShape?: ExteriorStairShape;
 
   // Campos variables según tipo
   largoEscalones?: number; // metros (recta/exterior) - ancho de la escalera

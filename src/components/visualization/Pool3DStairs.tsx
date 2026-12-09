@@ -1,24 +1,31 @@
 /* eslint-disable react/no-unknown-property */
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { Escalera } from '../../features/presupuestos/types/presupuestos';
 import {
+  CenteredPoolContour,
   PoolBounds2D,
   SanitizedPoolDims3D,
-  getFloorDepthAtX,
-  intersectContourHorizontal,
-  intersectContourVertical,
+  createCenteredPoolContour,
 } from '../../features/presupuestos/utils/pool3DGeometry';
 import {
   CoatingMaterialDescriptor,
   CopingMaterialDescriptor,
 } from '../../features/presupuestos/utils/pool3DMaterials';
+import {
+  buildExtrudedPolygonGeometry,
+  buildStairLayout2D,
+  buildWallSegmentsGeometry,
+} from '../../features/presupuestos/utils/stairGeometry';
 
 interface Pool3DStairsProps {
   escalera?: Escalera | null;
   bounds: PoolBounds2D;
   dims: SanitizedPoolDims3D;
   contour?: ReadonlyArray<{ x: number; y: number }>;
+  contourData?: CenteredPoolContour;
+  copingWidth?: number;
+  showWater?: boolean;
   coatingDesc: CoatingMaterialDescriptor;
   copingDesc: CopingMaterialDescriptor;
   coatingTexture: THREE.Texture | null;
@@ -30,266 +37,222 @@ export const Pool3DStairs: React.FC<Pool3DStairsProps> = ({
   bounds,
   dims,
   contour,
+  contourData,
+  copingWidth = 0.36,
+  showWater = true,
   coatingDesc,
   copingDesc,
   coatingTexture,
   copingTexture,
 }) => {
-  const tipo = escalera?.tipo;
-  const params = escalera?.parametros;
+  const effectiveContourData = useMemo<CenteredPoolContour>(() => {
+    if (contourData) return contourData;
+    if (contour && contour.length >= 3) {
+      const vecs = contour.map(p => new THREE.Vector2(p.x, p.y));
+      const shape = new THREE.Shape();
+      shape.moveTo(vecs[0].x, vecs[0].y);
+      for (let i = 1; i < vecs.length; i++) shape.lineTo(vecs[i].x, vecs[i].y);
+      shape.closePath();
+      return { shapeName: 'rectangular', shape, contour: vecs, bounds };
+    }
+    return createCenteredPoolContour('rectangular', {
+      largo: dims.largo,
+      ancho: dims.ancho,
+      profundidadMin: dims.profMin,
+      profundidadMax: dims.profMax,
+    });
+  }, [contourData, contour, bounds, dims]);
 
-  const numSteps = Math.max(
-    2,
-    Math.min(8, escalera?.peldaños || params?.numeroEscalones || 4)
+  const layout = useMemo(
+    () =>
+      buildStairLayout2D({
+        escalera,
+        contourData: effectiveContourData,
+        dims,
+        copingWidth,
+      }),
+    [escalera, effectiveContourData, dims, copingWidth]
   );
-  const side = params?.poolSide || 'west';
-  const position = params?.position || 'center';
-  const isNorthSouth = side === 'north' || side === 'south';
-  const wallSpan = isNorthSouth ? bounds.width : bounds.height;
 
-  const rawRequestedWidth =
-    tipo === 'interior_circular'
-      ? params?.diametro || escalera?.ancho || Math.min(2.2, wallSpan * 0.55)
-      : escalera?.ancho || params?.largoEscalones || Math.min(2.0, wallSpan * 0.45);
-  const stairWidth = Math.max(0.8, Math.min(wallSpan * 0.85, rawRequestedWidth));
-  const treadDepth = Math.max(0.24, Math.min(0.45, params?.profundidadHuella || 0.32));
+  const builtGeometries = useMemo(() => {
+    if (!layout || layout.tipo === 'inox') return null;
 
-  // Calcula anclaje sobre el muro real (siguiendo contorno curvo si aplica) y orientación hacia el interior
-  const { anchorPos, rotY, localDepth } = useMemo(() => {
-    const cx = (bounds.minX + bounds.maxX) / 2;
-    const cy = (bounds.minY + bounds.maxY) / 2;
-    const maxShift = Math.max(0, wallSpan / 2 - stairWidth / 2 - 0.15);
-    const shift =
-      position === 'corner_left' ? -maxShift : position === 'corner_right' ? maxShift : 0;
+    const stepGeos = layout.steps.map(step =>
+      buildExtrudedPolygonGeometry(step.polygons, step.yBottom, step.yTop)
+    );
 
-    let x2d = bounds.minX;
-    let y2d = cy;
-    let yaw = 0;
-
-    if (side === 'east') {
-      y2d = cy + shift;
-      const edgeX = contour ? intersectContourHorizontal(contour, y2d, 'maxX') : null;
-      x2d = edgeX ?? bounds.maxX;
-      yaw = Math.PI;
-    } else if (side === 'north') {
-      x2d = cx + shift;
-      const edgeY = contour ? intersectContourVertical(contour, x2d, 'maxY') : null;
-      y2d = edgeY ?? bounds.maxY;
-      yaw = -Math.PI / 2;
-    } else if (side === 'south') {
-      x2d = cx + shift;
-      const edgeY = contour ? intersectContourVertical(contour, x2d, 'minY') : null;
-      y2d = edgeY ?? bounds.minY;
-      yaw = Math.PI / 2;
-    } else {
-      // 'west' (extremo somero por defecto)
-      y2d = cy + shift;
-      const edgeX = contour ? intersectContourHorizontal(contour, y2d, 'minX') : null;
-      x2d = edgeX ?? bounds.minX;
-      yaw = 0;
+    const bay = layout.exteriorBay;
+    if (!bay) {
+      return { stepGeos, bayGeos: null };
     }
 
-    const depth = getFloorDepthAtX(x2d, bounds.minX, bounds.maxX, dims.profMin, dims.profMax);
-    return {
-      anchorPos: [x2d, 0, -y2d] as [number, number, number],
-      rotY: yaw,
-      localDepth: depth,
-    };
-  }, [bounds, contour, dims.profMin, dims.profMax, position, side, stairWidth, wallSpan]);
+    const floorGeo = buildExtrudedPolygonGeometry(
+      bay.floorPolygons,
+      -bay.wallHeight - 0.14,
+      -bay.wallHeight
+    );
+    const innerWallsGeo = buildWallSegmentsGeometry(bay.innerWallSegments, -bay.wallHeight, 0);
+    const outerShellGeo = buildExtrudedPolygonGeometry(
+      bay.outerShellPolygons,
+      -bay.wallHeight - 0.14,
+      0
+    );
+    const copingGeo = buildExtrudedPolygonGeometry(bay.copingPolygons, 0, 0.052);
+    const waterSurfaceGeo = buildExtrudedPolygonGeometry(bay.waterPolygons, -0.105, -0.095);
 
-  if (!escalera || !tipo || tipo === 'sin_escalera') {
+    return {
+      stepGeos,
+      bayGeos: {
+        floorGeo,
+        innerWallsGeo,
+        outerShellGeo,
+        copingGeo,
+        waterSurfaceGeo,
+      },
+    };
+  }, [layout]);
+
+  useEffect(() => {
+    return () => {
+      if (!builtGeometries) return;
+      builtGeometries.stepGeos.forEach(g => g.dispose());
+      if (builtGeometries.bayGeos) {
+        builtGeometries.bayGeos.floorGeo.dispose();
+        builtGeometries.bayGeos.innerWallsGeo.dispose();
+        builtGeometries.bayGeos.outerShellGeo.dispose();
+        builtGeometries.bayGeos.copingGeo.dispose();
+        builtGeometries.bayGeos.waterSurfaceGeo.dispose();
+      }
+    };
+  }, [builtGeometries]);
+
+  if (!layout || !escalera || escalera.tipo === 'sin_escalera') {
     return null;
   }
 
-  // Geometría en coordenadas locales donde (0,0,0) está sobre el muro interior y +X avanza hacia el agua
-  const renderStairContent = () => {
-    if (tipo === 'interior_recta' || tipo === 'interior_doble') {
-      const stepHeight = localDepth / numSteps;
-      const widthEff =
-        tipo === 'interior_doble' ? Math.min(wallSpan * 0.85, stairWidth * 1.35) : stairWidth;
+  if (layout.tipo === 'inox') {
+    const yaw = Math.atan2(layout.inward.y, layout.inward.x);
+    const inoxSteps = Math.max(3, Math.min(5, layout.numSteps));
+    const railSpanZ = 0.48;
+    const railHeight = Math.min(layout.localDepth - 0.15, 1.15);
 
-      return (
-        <group name="pool-stairs-interior-recta">
-          {Array.from({ length: numSteps }).map((_, i) => {
-            const depthLen = (numSteps - i) * treadDepth;
-            const yCenter = -localDepth + i * stepHeight + stepHeight / 2;
+    return (
+      <group position={[layout.anchor.x, 0, -layout.anchor.y]} rotation={[0, yaw, 0]}>
+        <group name="pool-stairs-inox">
+          {[-railSpanZ / 2, railSpanZ / 2].map((rz, idx) => (
+            <group key={idx} position={[0, 0, rz]}>
+              <mesh position={[0.09, 0.32 - railHeight / 2, 0]} castShadow>
+                <cylinderGeometry args={[0.024, 0.024, railHeight + 0.65, 16]} />
+                <meshStandardMaterial color="#e2e8f0" metalness={0.92} roughness={0.16} />
+              </mesh>
+              <mesh position={[-0.08, 0.64, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
+                <cylinderGeometry args={[0.024, 0.024, 0.34, 16]} />
+                <meshStandardMaterial color="#e2e8f0" metalness={0.92} roughness={0.16} />
+              </mesh>
+              <mesh position={[-0.24, 0.35, 0]} castShadow>
+                <cylinderGeometry args={[0.024, 0.024, 0.58, 16]} />
+                <meshStandardMaterial color="#e2e8f0" metalness={0.92} roughness={0.16} />
+              </mesh>
+              <mesh position={[-0.24, 0.065, 0]}>
+                <cylinderGeometry args={[0.055, 0.06, 0.02, 16]} />
+                <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.22} />
+              </mesh>
+            </group>
+          ))}
+
+          {Array.from({ length: inoxSteps }).map((_, i) => {
+            const yStep = -0.25 - i * ((railHeight - 0.25) / Math.max(1, inoxSteps - 1));
             return (
-              <mesh
-                key={i}
-                position={[depthLen / 2, yCenter, 0]}
-                castShadow
-                receiveShadow
-              >
-                <boxGeometry args={[depthLen, stepHeight, widthEff]} />
-                <meshStandardMaterial
-                  color={coatingTexture ? '#ffffff' : coatingDesc.baseColor}
-                  map={coatingTexture || undefined}
-                  roughness={coatingDesc.roughness}
-                  metalness={coatingDesc.metalness}
-                />
+              <mesh key={i} position={[0.09, yStep, 0]} castShadow>
+                <boxGeometry args={[0.085, 0.028, railSpanZ - 0.04]} />
+                <meshStandardMaterial color="#f1f5f9" metalness={0.8} roughness={0.25} />
               </mesh>
             );
           })}
         </group>
-      );
-    }
+      </group>
+    );
+  }
 
-    if (tipo === 'interior_circular') {
-      const maxRadius = Math.max(
-        0.75,
-        Math.min(wallSpan * 0.48, (params?.diametro || stairWidth) / 2 + 0.15)
-      );
-      const stepHeight = localDepth / numSteps;
+  if (!builtGeometries) return null;
 
-      return (
-        <group name="pool-stairs-interior-circular" rotation={[0, -Math.PI / 2, 0]}>
-          {Array.from({ length: numSteps }).map((_, i) => {
-            const radius = Math.max(0.32, maxRadius - i * treadDepth * 0.82);
-            const yCenter = -localDepth + i * stepHeight + stepHeight / 2;
-            return (
-              <mesh key={i} position={[0, yCenter, 0]} castShadow receiveShadow>
-                <cylinderGeometry
-                  args={[radius, radius, stepHeight, 32, 1, false, -Math.PI / 2, Math.PI]}
-                />
-                <meshStandardMaterial
-                  color={coatingTexture ? '#ffffff' : coatingDesc.baseColor}
-                  map={coatingTexture || undefined}
-                  roughness={coatingDesc.roughness}
-                  metalness={coatingDesc.metalness}
-                />
-              </mesh>
-            );
-          })}
-        </group>
-      );
-    }
+  return (
+    <group name={`pool-stairs-${layout.tipo}-${layout.circularStyle}`}>
+      {/* Peldaños recortados exactamente al contorno real del vaso */}
+      {builtGeometries.stepGeos.map((geo, idx) => (
+        <mesh key={idx} geometry={geo} castShadow receiveShadow>
+          <meshStandardMaterial
+            key={`step-${coatingDesc.textureKey}`}
+            color={coatingTexture ? '#ffffff' : coatingDesc.baseColor}
+            map={coatingTexture || undefined}
+            roughness={coatingDesc.roughness}
+            metalness={coatingDesc.metalness}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      ))}
 
-    if (tipo === 'exterior') {
-      const totalRun = Math.max(0.8, params?.exteriorBoxLength || numSteps * treadDepth);
-      const stepHeight = localDepth / numSteps;
-      const boxWidth = Math.max(stairWidth, params?.exteriorBoxWidth || stairWidth);
-      const wallThick = 0.2;
-
-      return (
-        <group name="pool-stairs-exterior">
-          <mesh position={[-totalRun / 2, -localDepth + 0.05, 0]} receiveShadow>
-            <boxGeometry args={[totalRun, 0.1, boxWidth]} />
+      {/* Vaso exterior adosado para escaleras exteriores (recta o circular) */}
+      {builtGeometries.bayGeos && (
+        <group name="pool-stairs-exterior-bay">
+          <mesh geometry={builtGeometries.bayGeos.floorGeo} receiveShadow>
             <meshStandardMaterial
+              key={`bay-floor-${coatingDesc.textureKey}`}
               color={coatingTexture ? '#ffffff' : coatingDesc.baseColor}
               map={coatingTexture || undefined}
               roughness={coatingDesc.roughness}
+              metalness={coatingDesc.metalness}
+              side={THREE.DoubleSide}
             />
           </mesh>
 
-          <mesh position={[-totalRun - wallThick / 2, -localDepth / 2, 0]} castShadow receiveShadow>
-            <boxGeometry args={[wallThick, localDepth, boxWidth + wallThick * 2]} />
+          <mesh geometry={builtGeometries.bayGeos.innerWallsGeo} receiveShadow>
             <meshStandardMaterial
-              color={copingTexture ? '#ffffff' : copingDesc.baseColor}
-              map={copingTexture || undefined}
-              roughness={copingDesc.roughness}
-            />
-          </mesh>
-          <mesh
-            position={[-totalRun / 2, -localDepth / 2, -boxWidth / 2 - wallThick / 2]}
-            castShadow
-            receiveShadow
-          >
-            <boxGeometry args={[totalRun, localDepth, wallThick]} />
-            <meshStandardMaterial
-              color={copingTexture ? '#ffffff' : copingDesc.baseColor}
-              map={copingTexture || undefined}
-              roughness={copingDesc.roughness}
-            />
-          </mesh>
-          <mesh
-            position={[-totalRun / 2, -localDepth / 2, boxWidth / 2 + wallThick / 2]}
-            castShadow
-            receiveShadow
-          >
-            <boxGeometry args={[totalRun, localDepth, wallThick]} />
-            <meshStandardMaterial
-              color={copingTexture ? '#ffffff' : copingDesc.baseColor}
-              map={copingTexture || undefined}
-              roughness={copingDesc.roughness}
+              key={`bay-walls-${coatingDesc.textureKey}`}
+              color={coatingTexture ? '#ffffff' : coatingDesc.baseColor}
+              map={coatingTexture || undefined}
+              roughness={coatingDesc.roughness}
+              metalness={coatingDesc.metalness}
+              side={THREE.DoubleSide}
             />
           </mesh>
 
-          <mesh position={[-totalRun - 0.18, 0.03, 0]} castShadow receiveShadow>
-            <boxGeometry args={[0.36, 0.06, boxWidth + 0.72]} />
+          <mesh geometry={builtGeometries.bayGeos.outerShellGeo} castShadow receiveShadow>
             <meshStandardMaterial
-              color={copingTexture ? '#ffffff' : copingDesc.baseColor}
-              map={copingTexture || undefined}
-              roughness={copingDesc.roughness}
+              color="#64748b"
+              roughness={0.85}
+              metalness={0.05}
+              side={THREE.DoubleSide}
             />
           </mesh>
 
-          {Array.from({ length: numSteps }).map((_, i) => {
-            const depthLen = (numSteps - i) * treadDepth;
-            const yCenter = -localDepth + i * stepHeight + stepHeight / 2;
-            return (
-              <mesh
-                key={i}
-                position={[-totalRun + depthLen / 2, yCenter, 0]}
-                castShadow
-                receiveShadow
-              >
-                <boxGeometry args={[depthLen, stepHeight, stairWidth]} />
-                <meshStandardMaterial
-                  color={coatingTexture ? '#ffffff' : coatingDesc.baseColor}
-                  map={coatingTexture || undefined}
-                  roughness={coatingDesc.roughness}
-                />
-              </mesh>
-            );
-          })}
+          <mesh geometry={builtGeometries.bayGeos.copingGeo} castShadow receiveShadow>
+            <meshStandardMaterial
+              key={`bay-coping-${copingDesc.textureKey}`}
+              color={copingTexture ? '#ffffff' : copingDesc.baseColor}
+              map={copingTexture || undefined}
+              roughness={copingDesc.roughness}
+              metalness={copingDesc.metalness}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+
+          {showWater && (
+            <mesh geometry={builtGeometries.bayGeos.waterSurfaceGeo}>
+              <meshPhysicalMaterial
+                color={coatingDesc.waterTint}
+                transparent
+                opacity={0.56}
+                roughness={0.1}
+                metalness={0.02}
+                clearcoat={1}
+                depthWrite={false}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+          )}
         </group>
-      );
-    }
-
-    // Tipo INOX
-    const inoxSteps = Math.max(3, Math.min(5, numSteps));
-    const railSpanZ = 0.48;
-    const railHeight = Math.min(localDepth - 0.15, 1.15);
-
-    return (
-      <group name="pool-stairs-inox">
-        {[-railSpanZ / 2, railSpanZ / 2].map((rz, idx) => (
-          <group key={idx} position={[0, 0, rz]}>
-            <mesh position={[0.09, 0.32 - railHeight / 2, 0]} castShadow>
-              <cylinderGeometry args={[0.024, 0.024, railHeight + 0.65, 16]} />
-              <meshStandardMaterial color="#e2e8f0" metalness={0.92} roughness={0.16} />
-            </mesh>
-            <mesh position={[-0.08, 0.64, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
-              <cylinderGeometry args={[0.024, 0.024, 0.34, 16]} />
-              <meshStandardMaterial color="#e2e8f0" metalness={0.92} roughness={0.16} />
-            </mesh>
-            <mesh position={[-0.24, 0.35, 0]} castShadow>
-              <cylinderGeometry args={[0.024, 0.024, 0.58, 16]} />
-              <meshStandardMaterial color="#e2e8f0" metalness={0.92} roughness={0.16} />
-            </mesh>
-            <mesh position={[-0.24, 0.065, 0]}>
-              <cylinderGeometry args={[0.055, 0.06, 0.02, 16]} />
-              <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.22} />
-            </mesh>
-          </group>
-        ))}
-
-        {Array.from({ length: inoxSteps }).map((_, i) => {
-          const yStep = -0.25 - i * ((railHeight - 0.25) / Math.max(1, inoxSteps - 1));
-          return (
-            <mesh key={i} position={[0.09, yStep, 0]} castShadow>
-              <boxGeometry args={[0.085, 0.028, railSpanZ - 0.04]} />
-              <meshStandardMaterial color="#f1f5f9" metalness={0.8} roughness={0.25} />
-            </mesh>
-          );
-        })}
-      </group>
-    );
-  };
-
-  return (
-    <group position={anchorPos} rotation={[0, rotY, 0]}>
-      {renderStairContent()}
+      )}
     </group>
   );
 };

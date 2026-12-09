@@ -275,11 +275,9 @@ const CustomCalculator: React.FC = () => {
     [catalogItems]
   );
 
-  // Al entrar al paso Acabados (step === 3), si no hay selección previa, preseleccionamos
-  // el primer modelo de la familia activa inicial (Gresite / Composite) para que el visor 3D
-  // inicial y la vuelta tras pasar por otra familia sean 100% idénticos.
+  // Al cargar el catálogo inicial, preseleccionamos Gresite y Composite determinísticamente
+  // desde el Momento 1 para evitar flashes de fallback y garantizar coherencia al volver desde Madera.
   useEffect(() => {
-    if (step !== 3) return;
     if (!selectedIds.recubrimiento && coatings.length > 0) {
       const defCoating = groupAcabadosByFamily(coatings, 'recubrimiento')[0]?.items[0];
       if (defCoating) {
@@ -299,7 +297,7 @@ const CustomCalculator: React.FC = () => {
         setCopingPerfil(isolated.perfilCoronacion ?? def.perfil);
       }
     }
-  }, [step, coatings, copings, selectedIds.recubrimiento, selectedIds.coronacion]);
+  }, [coatings, copings, selectedIds.recubrimiento, selectedIds.coronacion]);
   const selectedCoatingItem = useMemo(
     () => coatings.find(c => c.id === selectedIds.recubrimiento),
     [coatings, selectedIds.recubrimiento]

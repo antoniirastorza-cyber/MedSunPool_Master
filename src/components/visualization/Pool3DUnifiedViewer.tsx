@@ -13,9 +13,13 @@ import {
   Material,
 } from '../../features/presupuestos/types/presupuestos';
 import {
+  StairOpeningSpec,
   buildPool3DGeometries,
   computeAutoFitCameraMetrics,
+  createCenteredPoolContour,
+  sanitizePoolDims3D,
 } from '../../features/presupuestos/utils/pool3DGeometry';
+import { buildStairLayout2D } from '../../features/presupuestos/utils/stairGeometry';
 import {
   createWaterBumpTexture,
   resolveCoatingMaterialDescriptor,
@@ -229,9 +233,28 @@ const PoolScene: React.FC<PoolSceneProps> = ({
   const copingWidth = getCopingWidthMeters(coronacion?.formatoPiezaCm);
   const copingPerfil = coronacion?.perfilCoronacion || 'recto';
 
+  const stairOpening = useMemo<StairOpeningSpec | null>(() => {
+    if (escalera?.tipo !== 'exterior') return null;
+    const sDims = sanitizePoolDims3D(dims);
+    const contourData = createCenteredPoolContour(shape, sDims);
+    const layout = buildStairLayout2D({
+      escalera,
+      contourData,
+      dims: sDims,
+      copingWidth,
+    });
+    if (!layout?.exteriorBay) return null;
+    return {
+      center: layout.exteriorBay.openingCenter,
+      outward: layout.exteriorBay.outward,
+      tangent: layout.exteriorBay.tangent,
+      width: layout.exteriorBay.openingWidth,
+    };
+  }, [escalera, shape, dims, copingWidth]);
+
   const geometries = useMemo(
-    () => buildPool3DGeometries(shape, dims, copingWidth, copingPerfil),
-    [shape, dims, copingWidth, copingPerfil]
+    () => buildPool3DGeometries(shape, dims, copingWidth, copingPerfil, stairOpening),
+    [shape, dims, copingWidth, copingPerfil, stairOpening]
   );
 
   useEffect(() => {
@@ -349,6 +372,7 @@ const PoolScene: React.FC<PoolSceneProps> = ({
         {/* Suelo con pendiente real profMin -> profMax */}
         <mesh geometry={geometries.floorGeo} receiveShadow>
           <meshStandardMaterial
+            key={`floor-${coatingDesc.textureKey}`}
             ref={floorMatRef}
             color={coatingTexture ? '#ffffff' : coatingDesc.baseColor}
             map={coatingTexture || undefined}
@@ -361,6 +385,7 @@ const PoolScene: React.FC<PoolSceneProps> = ({
         {/* Paredes interiores adaptadas a la pendiente */}
         <mesh geometry={geometries.innerWallsGeo} receiveShadow>
           <meshStandardMaterial
+            key={`walls-${coatingDesc.textureKey}`}
             ref={wallsMatRef}
             color={coatingTexture ? '#ffffff' : coatingDesc.baseColor}
             map={coatingTexture || undefined}
@@ -385,6 +410,7 @@ const PoolScene: React.FC<PoolSceneProps> = ({
         {/* Coronación hueca perimetral */}
         <mesh geometry={geometries.copingGeo} castShadow receiveShadow>
           <meshStandardMaterial
+            key={`coping-${copingDesc.textureKey}`}
             ref={copingMatRef}
             color={copingTexture ? '#ffffff' : copingDesc.baseColor}
             map={copingTexture || undefined}
@@ -399,6 +425,9 @@ const PoolScene: React.FC<PoolSceneProps> = ({
           bounds={geometries.contourData.bounds}
           dims={geometries.dims}
           contour={geometries.contourData.contour}
+          contourData={geometries.contourData}
+          copingWidth={copingWidth}
+          showWater={showWater}
           coatingDesc={coatingDesc}
           copingDesc={copingDesc}
           coatingTexture={coatingTexture}

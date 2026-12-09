@@ -119,13 +119,29 @@ export function normalizeFamiliaKey(
     return s.replace(/\s+/g, '_');
   }
 
-  if (s.includes('compos')) {
+  if (
+    s.includes('cor_comp') ||
+    s.includes('compos') ||
+    s.includes('tecnol') ||
+    s.includes('wpc') ||
+    s.includes('tarimatec') ||
+    s.includes('visendum') ||
+    s.includes('teak')
+  ) {
     return 'composite';
   }
   if (s.includes('hormig') || s.includes('concret') || s.includes('prefabricad')) {
     return 'hormigon';
   }
-  if (s.includes('mader') || s.includes('teka') || s.includes('teca') || s.includes('ipe') || s.includes('pino')) {
+  if (
+    s.includes('mader') ||
+    s.includes('teka') ||
+    s.includes('teca') ||
+    s.includes('ipe') ||
+    s.includes('pino') ||
+    s.includes('bamb') ||
+    s.includes('elondo')
+  ) {
     return 'madera';
   }
   if (
@@ -553,9 +569,12 @@ export function normalizeAcabadosCatalog(
       colorSecundarioHex,
       colorJuntaHex,
       aguaTinteHex,
-      texturaTipo: (raw.texturaTipo as TexturaTipoAcabado) ||
-        baseRef?.texturaTipo ||
-        getDefaultTexturaForFamilia(familia, tipo),
+      texturaTipo:
+        familia === 'composite'
+          ? 'composite'
+          : (raw.texturaTipo as TexturaTipoAcabado) ||
+            baseRef?.texturaTipo ||
+            getDefaultTexturaForFamilia(familia, tipo),
       fabricante: raw.fabricante || baseRef?.fabricante,
       serie: raw.serie || baseRef?.serie,
       urlFabricante: raw.urlFabricante || baseRef?.urlFabricante,

@@ -7,8 +7,15 @@ import {
   Material,
   TipoEscalera,
 } from '../../features/presupuestos/types/presupuestos';
+import {
+  buildCenteredPoolSvgPath,
+  normalizePoolShapeName,
+} from '../../features/presupuestos/utils/pool3DGeometry';
+import { isCurvedSideForShape } from '../../features/presupuestos/utils/stairGeometry';
 import { DEFAULT_STAIR_PARAMS, escalerasCalculator } from '../../services/escalerasCalculator';
 import {
+  CircularStairStyle,
+  ExteriorStairShape,
   PoolDimensions,
   StairCalculationResult,
   StairParams,
@@ -54,7 +61,22 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
   );
 
   // States
-  const [params, setParams] = useState<StairParams>(initialParams || DEFAULT_STAIR_PARAMS);
+  const [activeType, setActiveType] = useState<StairType>(type);
+  const [params, setParams] = useState<StairParams>(() => ({
+    ...DEFAULT_STAIR_PARAMS,
+    poolSide: 'west',
+    ...(initialParams || {}),
+    ...(type === 'exterior' && !initialParams?.exteriorShape
+      ? { exteriorShape: 'recta' as ExteriorStairShape }
+      : {}),
+  }));
+  const [manualStyleChosen, setManualStyleChosen] = useState<boolean>(
+    Boolean(initialParams?.circularStyle)
+  );
+
+  useEffect(() => {
+    setActiveType(type);
+  }, [type]);
 
   // Specific for INOX
   const [inoxModel, setInoxModel] = useState<number>(5);
@@ -65,29 +87,87 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
 
   const [result, setResult] = useState<StairCalculationResult | null>(null);
 
+  const currentSide = params.poolSide || 'west';
+  const normalizedShape = normalizePoolShapeName(poolShape);
+  const isCurvedWall = isCurvedSideForShape(normalizedShape, currentSide);
+
   // Recalculate Logic
   useEffect(() => {
-    // Pass pricingConfig to calculate
     const calc = escalerasCalculator.calculate(
-      type,
+      activeType,
       params,
-      pricingConfig, // Use prop
+      pricingConfig,
       inoxModel,
       includeRecubrimiento ? recubrimientoId : undefined
     );
     setResult(calc);
-  }, [type, params, inoxModel, recubrimientoId, includeRecubrimiento, pricingConfig]);
+  }, [activeType, params, inoxModel, recubrimientoId, includeRecubrimiento, pricingConfig]);
 
   // Handlers
   const handleParamChange = (key: keyof StairParams, value: any) => {
-    setParams(prev => ({ ...prev, [key]: value }));
+    setParams(prev => {
+      const next: StairParams = { ...prev, [key]: value };
+      if (key === 'poolSide') {
+        const nextSide = value as 'north' | 'south' | 'east' | 'west';
+        const isNextLong = nextSide === 'north' || nextSide === 'south';
+        const sideSpan = isNextLong
+          ? prev.poolDimensions?.length || poolDims?.largo || 8
+          : prev.poolDimensions?.width || poolDims?.ancho || 4;
+        if (activeType === 'interior_circular') {
+          if (normalizedShape === 'romana' && nextSide === 'east' && !manualStyleChosen) {
+            next.circularStyle = 'coliseo';
+            next.diametro = Math.min(sideSpan, Math.max(2.0, sideSpan));
+          } else if (next.diametro && next.diametro > sideSpan) {
+            next.diametro = sideSpan;
+          }
+        } else if (next.largoEscalones && next.largoEscalones > sideSpan) {
+          next.largoEscalones = sideSpan;
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleTogglePlacement = (targetPlacement: 'interior' | 'exterior') => {
+    const isRoundFamily =
+      activeType === 'interior_circular' ||
+      (activeType === 'exterior' && params.exteriorShape === 'circular');
+    if (targetPlacement === 'interior') {
+      setActiveType(isRoundFamily ? 'interior_circular' : 'interior_recta');
+    } else {
+      setActiveType('exterior');
+      setParams(prev => ({
+        ...prev,
+        exteriorShape: isRoundFamily ? 'circular' : 'recta',
+      }));
+    }
+  };
+
+  const handleSelectCircularStyle = (style: CircularStairStyle) => {
+    setManualStyleChosen(true);
+    setParams(prev => {
+      const side = prev.poolSide || 'west';
+      const isLong = side === 'north' || side === 'south';
+      const sideSpan = isLong
+        ? prev.poolDimensions?.length || poolDims?.largo || 8
+        : prev.poolDimensions?.width || poolDims?.ancho || 4;
+      const nextDiam =
+        style === 'coliseo'
+          ? Math.min(sideSpan, Math.max(prev.diametro || 2, Math.min(sideSpan, sideSpan)))
+          : prev.diametro || 2;
+      return {
+        ...prev,
+        circularStyle: style,
+        diametro: nextDiam,
+      };
+    });
   };
 
   const handlePoolSelect = (dims: PoolDimensions, name: string) => {
+    void name;
     setParams(prev => ({
       ...prev,
       poolDimensions: dims,
-      // Reset dependant params
       numeroEscalones: Math.round(dims.depth / prev.altoEscalon),
     }));
     setStep('config');
@@ -96,28 +176,34 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
   const handleCreateQuoteLine = () => {
     if (!result || !result.valid) return;
 
-    // Helper to get material info
-    // Materials are opt-in in config now
     const matInfo = pricingConfig.materiales_recubrimiento?.find(m => m.id === recubrimientoId);
     let precioML = 0;
     if (matInfo) {
-      // handle flexible type
       precioML = (matInfo as any).precio_ml || matInfo.precio_ml_default || 0;
     }
 
+    const circularStyleLabel =
+      (result.params.circularStyle || 'abanico') === 'coliseo' ? 'Coliseo' : 'Abanico';
+    const exteriorShapeLabel =
+      result.params.exteriorShape === 'circular' ? 'Circular (Romana)' : 'Recta';
+
     const line: StairQuoteLine = {
       nombre:
-        type === 'inox'
+        activeType === 'inox'
           ? `Escalera INOX ${inoxModel} escalones`
-          : `Escalera ${type === 'interior_recta' ? 'Interior Recta' : type === 'interior_circular' ? 'Interior Circular' : 'Exterior'}`,
-      tipo: type,
+          : activeType === 'interior_recta'
+            ? 'Escalera Interior Recta'
+            : activeType === 'interior_circular'
+              ? `Escalera Interior Circular (${circularStyleLabel})`
+              : `Escalera Exterior ${exteriorShapeLabel}`,
+      tipo: activeType,
       cantidad: 1,
       unidad: 'ud',
 
-      parametros: type !== 'inox' ? result.params : undefined,
+      parametros: activeType !== 'inox' ? result.params : undefined,
 
       recubrimiento:
-        type !== 'inox' && includeRecubrimiento
+        activeType !== 'inox' && includeRecubrimiento
           ? {
               aplicable: true,
               incluido: true,
@@ -145,13 +231,13 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
   const liveParams = result?.params || params;
   const previewEscalera = useMemo<Escalera>(
     () => ({
-      tipo: type as TipoEscalera,
-      nombre: `Escalera ${type}`,
+      tipo: activeType as TipoEscalera,
+      nombre: `Escalera ${activeType}`,
       peldaños: liveParams.numeroEscalones,
       ancho: liveParams.largoEscalones || liveParams.diametro || 2,
       parametros: liveParams,
     }),
-    [type, liveParams]
+    [activeType, liveParams]
   );
 
   const effectivePoolDims3D = useMemo<Partial<PoolDimensions3D>>(
@@ -164,6 +250,8 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
     }),
     [liveParams.poolDimensions, poolDims]
   );
+
+  void buildCenteredPoolSvgPath;
 
   // POOL SELECTION STEP
   if (step === 'pool') {
@@ -183,7 +271,7 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
   }
 
   // --- RENDER INOX PANEL ---
-  if (type === 'inox') {
+  if (activeType === 'inox') {
     return (
       <div className="bg-white p-6 rounded-xl shadow-soft">
         <div className="flex justify-between mb-4">
@@ -242,6 +330,104 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
         )}
 
         <div className="space-y-6">
+          {/* Ubicación Constructiva: Interior (dentro del vaso) vs Exterior (añadido al vaso) */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+            <span className="block text-xs font-bold text-slate-700 uppercase tracking-wide">
+              Ubicación Constructiva
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleTogglePlacement('interior')}
+                className={`px-3 py-2 rounded-lg text-xs font-bold border transition-all ${
+                  activeType !== 'exterior'
+                    ? 'bg-navy text-white border-navy shadow-xs'
+                    : 'bg-white text-slate-600 border-slate-200 hover:border-cyan'
+                }`}
+              >
+                Interior (dentro del vaso)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTogglePlacement('exterior')}
+                className={`px-3 py-2 rounded-lg text-xs font-bold border transition-all ${
+                  activeType === 'exterior'
+                    ? 'bg-navy text-white border-navy shadow-xs'
+                    : 'bg-white text-slate-600 border-slate-200 hover:border-cyan'
+                }`}
+              >
+                Exterior (añadido al vaso)
+              </button>
+            </div>
+
+            {activeType === 'exterior' && (
+              <div className="pt-1 border-t border-slate-200/80">
+                <span className="block text-[11px] font-semibold text-slate-500 mb-1.5">
+                  Forma del añadido exterior
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <PosBtn
+                    label="Recta (Cajón)"
+                    val="recta"
+                    current={params.exteriorShape || 'recta'}
+                    onClick={v => handleParamChange('exteriorShape', v)}
+                  />
+                  <PosBtn
+                    label="Circular (Romana)"
+                    val="circular"
+                    current={params.exteriorShape || 'recta'}
+                    onClick={v => handleParamChange('exteriorShape', v)}
+                  />
+                </div>
+              </div>
+            )}
+
+            {activeType === 'interior_circular' && (
+              <div className="pt-1 border-t border-slate-200/80 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-600">
+                    Estilo / Dirección de bajada
+                  </span>
+                  {isCurvedWall && (
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                      Coliseo recomendado en lado curvo
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectCircularStyle('abanico')}
+                    className={`px-2.5 py-2 rounded-lg text-xs font-bold border text-left transition-all ${
+                      (params.circularStyle || 'abanico') === 'abanico'
+                        ? 'bg-cyan text-white border-cyan shadow-xs'
+                        : 'bg-white text-slate-600 border-slate-200 hover:border-cyan'
+                    }`}
+                  >
+                    <div>Abanico (Convexa)</div>
+                    <div className="text-[10px] font-normal opacity-85">
+                      Saliente desde lado recto
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectCircularStyle('coliseo')}
+                    className={`px-2.5 py-2 rounded-lg text-xs font-bold border text-left transition-all ${
+                      params.circularStyle === 'coliseo'
+                        ? 'bg-cyan text-white border-cyan shadow-xs'
+                        : 'bg-white text-slate-600 border-slate-200 hover:border-cyan'
+                    }`}
+                  >
+                    <div>Coliseo / Anfiteatro</div>
+                    <div className="text-[10px] font-normal opacity-85">
+                      Gradas desde borde curvo
+                    </div>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Position Selection */}
           <div className="mb-4">
             <label className="block text-sm font-bold text-gray-700 mb-2 flex items-center gap-2">
@@ -253,25 +439,25 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
               <PosBtn
                 label="Norte"
                 val="north"
-                current={params.poolSide || 'south'}
+                current={currentSide}
                 onClick={v => handleParamChange('poolSide', v)}
               />
               <PosBtn
                 label="Sur"
                 val="south"
-                current={params.poolSide || 'south'}
+                current={currentSide}
                 onClick={v => handleParamChange('poolSide', v)}
               />
               <PosBtn
                 label="Este"
                 val="east"
-                current={params.poolSide || 'south'}
+                current={currentSide}
                 onClick={v => handleParamChange('poolSide', v)}
               />
               <PosBtn
                 label="Oeste"
                 val="west"
-                current={params.poolSide || 'south'}
+                current={currentSide}
                 onClick={v => handleParamChange('poolSide', v)}
               />
             </div>
@@ -325,27 +511,40 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
 
           {/* Largo / Diámetro */}
           <RangeControl
-            label={type === 'interior_circular' ? 'Diámetro Escalera' : 'Ancho Escalera'}
-            val={type === 'interior_circular' ? params.diametro || 2 : params.largoEscalones || 2}
-            min={0.5}
+            label={
+              activeType === 'interior_circular' ||
+              (activeType === 'exterior' && params.exteriorShape === 'circular')
+                ? 'Diámetro Escalera'
+                : 'Ancho Escalera'
+            }
+            val={
+              activeType === 'interior_circular' ||
+              (activeType === 'exterior' && params.exteriorShape === 'circular')
+                ? params.diametro || 2
+                : params.largoEscalones || 2
+            }
+            min={0.8}
             max={(() => {
-              const side = params.poolSide || 'south';
-              // Check if we are on Long side (Length) or Short side (Width)
-              // Assumption: North/South = Length. East/West = Width.
-              const isLongSide = side === 'north' || side === 'south';
+              const isLongSide = currentSide === 'north' || currentSide === 'south';
               return isLongSide
-                ? params.poolDimensions?.length || 8
-                : params.poolDimensions?.width || 4;
+                ? params.poolDimensions?.length || poolDims?.largo || 8
+                : params.poolDimensions?.width || poolDims?.ancho || 4;
             })()}
             step={0.1}
             unit="m"
             onChange={v =>
-              handleParamChange(type === 'interior_circular' ? 'diametro' : 'largoEscalones', v)
+              handleParamChange(
+                activeType === 'interior_circular' ||
+                  (activeType === 'exterior' && params.exteriorShape === 'circular')
+                  ? 'diametro'
+                  : 'largoEscalones',
+                v
+              )
             }
           />
 
           {/* Exterior Box Inputs */}
-          {type === 'exterior' && (
+          {activeType === 'exterior' && (
             <div className="space-y-4 pt-4 border-t border-gray-100">
               <h4 className="font-bold text-navy text-sm">Cajón de Obra Exterior</h4>
               <RangeControl
@@ -426,7 +625,7 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
               />
             </div>
           ) : (
-            <Stair3DViewer type={type} params={liveParams} />
+            <Stair3DViewer type={activeType} params={liveParams} />
           )}
         </div>
 
@@ -435,7 +634,7 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
           {/* Top View */}
           <div className="bg-white p-2 rounded-xl shadow-sm border border-gray-100 relative overflow-hidden">
             <Stair2DPlant
-              type={type}
+              type={activeType}
               params={liveParams}
               poolShape={poolShape}
               poolDims={poolDims}
@@ -444,7 +643,7 @@ const StairConfigurator: React.FC<StairConfiguratorProps> = ({
 
           {/* Side View */}
           <div className="bg-white p-2 rounded-xl shadow-sm border border-gray-100 relative overflow-hidden">
-            <Stair2DSide type={type} params={liveParams} />
+            <Stair2DSide type={activeType} params={liveParams} />
           </div>
         </div>
 
